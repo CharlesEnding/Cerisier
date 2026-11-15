@@ -8,7 +8,7 @@
     "reasoning_effort": "low",
     "capabilities": {
       "tools": true,
-      "images": false,
+      "images": true,
       "parallel_tool_calls": false,
       "prompt_cache_key": false
     }
