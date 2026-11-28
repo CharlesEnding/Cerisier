@@ -32,7 +32,7 @@ const TOOL_TARGET_ARG = {
   list_dir: 'path', render_tree: 'path', search_files: 'path',
   read_file: 'name', write_file: 'name', write_tmp_file: 'name', check_installed: 'name',
   search_web: 'query', search_github: 'query', search_steam: 'query', search_youtube: 'query',
-  read_webpage: 'url', list_python_packages: 'names',
+  read_webpage: 'url', list_python_packages: 'names', done: 'reason',
 };
 
 function toolTarget(name, argsJson) {
@@ -456,6 +456,12 @@ function connectChat(conversationId) {
       case 'todo_update': renderTodos(data.items); return;
       case 'turn_active': dropAwaiting(); setGenerating(true); return;
       case 'usage': renderCtxMeter(data.used, data.ctx); return;
+      case 'auto_continue': {
+        const div = el('div', 'msg auto-continue', data.content);
+        log.appendChild(div);
+        log.scrollTop = log.scrollHeight;
+        return;
+      }
       case 'title_updated': {
         const t = document.getElementById('chat-title');
         if (t) t.textContent = data.title;
@@ -714,6 +720,25 @@ function connectChat(conversationId) {
     workdirSave.addEventListener('click', applyWorkdir);
     workdirInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); applyWorkdir(); }
+    });
+  }
+
+  // ---- auto mode toggle ----------------------------------------------------
+  const autoToggle = document.getElementById('auto-toggle');
+  if (autoToggle) {
+    autoToggle.addEventListener('change', () => {
+      const auto = autoToggle.checked;
+      fetch(`/chat/${conversationId}/auto`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto }),
+      })
+        .then((r) => r.json())
+        .then((data) => {
+          if (!data.success) { autoToggle.checked = !auto; note(`Failed to set auto mode: ${data.error || 'unknown error'}`); return; }
+          note(auto ? 'Auto mode enabled' : 'Auto mode disabled');
+        })
+        .catch((err) => { autoToggle.checked = !auto; note(`Failed to set auto mode: ${err}`) });
     });
   }
 }

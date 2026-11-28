@@ -9,3 +9,5 @@ type
     emit*: proc(ev: JsonNode) {.gcsafe.}
     askApproval*: ApprovalHook
     isCancelled*: proc(): bool {.gcsafe.}
+    autoMode*: bool       ## when true, tools requiring approval are auto-denied
+    doneCalled*: bool     ## set to true when the agent calls the `done` tool

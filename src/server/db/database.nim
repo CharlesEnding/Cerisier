@@ -125,6 +125,7 @@ proc migrate*(db: Database) =
   ## the idempotent ALTER path rather than the CREATE TABLE above.
   db.ensureColumn("agent_conversations", "working_dir", "TEXT NOT NULL DEFAULT ''")
   db.ensureColumn("agent_conversations", "reasoning_effort", "TEXT NOT NULL DEFAULT ''")
+  db.ensureColumn("agent_conversations", "auto_mode", "INTEGER NOT NULL DEFAULT 0")
 
 # ---- conversations ----
 
@@ -182,6 +183,17 @@ proc getConversationEffort*(db: Database, conversationId: int64): string =
 
 proc setConversationEffort*(db: Database, conversationId: int64, effort: string) =
   db.conn.exec(sql"UPDATE agent_conversations SET reasoning_effort = ? WHERE id = ?", effort, conversationId)
+
+proc getConversationAutoMode*(db: Database, conversationId: int64): bool =
+  ## Whether this conversation is in auto mode (no human approval needed;
+  ## tools that need approval are auto-denied, and the agent keeps going
+  ## until it calls `done`).
+  for row in db.conn.fastRows(sql"SELECT COALESCE(auto_mode, 0) FROM agent_conversations WHERE id = ?", conversationId):
+    return row[0] == "1"
+  false
+
+proc setConversationAutoMode*(db: Database, conversationId: int64, auto: bool) =
+  db.conn.exec(sql"UPDATE agent_conversations SET auto_mode = ? WHERE id = ?", if auto: "1" else: "0", conversationId)
 
 # ---- messages ----
 

@@ -40,6 +40,7 @@ type
 const
   todoToolName* = "todo_write"
   subagentToolName* = "spawn_subagent"
+  doneToolName* = "done"
   maxTodoItems = 40
 
 proc builtinSpecs*(): seq[BuiltinSpec] =
@@ -69,6 +70,11 @@ proc builtinSpecs*(): seq[BuiltinSpec] =
       description: "List the files in this conversation (uploads and generated files) with name, size and type.",
       inputSchema: """{"type":"object","properties":{}}""",
       subAgentOk: true),
+    BuiltinSpec(
+      name: doneToolName,
+      description: "Signal that you are finished and the conversation should stop. Call this when you are certain you have completed the user's request and there is nothing more to do. Only call it when you are truly done — do not call it to avoid a continue message.",
+      inputSchema: """{"type":"object","required":["reason"],"properties":{"reason":{"type":"string","description":"One-sentence summary of what you accomplished."}}}""",
+      subAgentOk: false),
   ]
 
 proc findBuiltin*(name: string): Option[BuiltinSpec] =
@@ -203,5 +209,6 @@ proc runBuiltin*(env: BuiltinEnv, name, argsJson: string): BuiltinResult =
   of "write_file": runWriteFile(env, args)
   of "read_file": runReadFile(env, args)
   of "list_files": runListFiles(env)
+  of doneToolName: succeed(%*{"done": true, "reason": args["reason"].getStr("")})
   of subagentToolName: fail("spawn_subagent is handled by the agent loop")
   else: fail("unknown built-in tool: " & name)

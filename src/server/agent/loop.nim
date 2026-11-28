@@ -91,6 +91,8 @@ proc runBuiltinCall(env: LoopEnv, convId, assistantMsgId: int64, hooks: AgentHoo
     hooks.emit(ev)
   hooks.emit(%*{"type": "tool_call_result", "id": tcId, "name": toolName, "args": argsJson,
                 "status": status, "result": res.resultJson})
+  if toolName == doneToolName:
+    hooks.doneCalled = true
   result = res.resultJson
 
 proc runSubAgentCall(env: LoopEnv, convId, assistantMsgId: int64, hooks: AgentHooks,
@@ -181,6 +183,12 @@ proc runAgentTurn*(env: LoopEnv, convId: int64, sess: ChatSession,
         hooks.emit(%*{"type": "tool_call_result", "id": d.id, "name": call.name,
                       "args": call.argsJson, "status": d.status, "result": d.resultJson})
       discard env.db.addMessage(convId, none(int64), "tool", resultJson)
+    if hooks.doneCalled:
+      let visible = stripToolCalls(reply.content)
+      if visible.len > 0:
+        discard env.db.addMessage(convId, none(int64), "assistant", visible)
+      result.reply = StreamingReply(content: visible, reasoning: reply.reasoning, error: reply.error)
+      return
     if hooks.isCancelled():
       result.reply = StreamingReply(content: "", reasoning: "", error: "")
       return

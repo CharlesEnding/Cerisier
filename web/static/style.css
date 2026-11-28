@@ -410,3 +410,12 @@ math { font-family: "Latin Modern Math", "STIX Two Math", "Cambria Math", "Noto 
   .search-card-img.avatar { width: 48px; height: 48px; }
 }
 
+/* Auto mode toggle */
+.auto-toggle { display: flex; align-items: center; gap: 0.3rem; cursor: pointer; font-size: 0.85rem; color: var(--muted); margin-left: 0.6rem; }
+.auto-toggle input[type="checkbox"] { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+.auto-toggle span { user-select: none; }
+
+/* Auto continue message shown in the chat log */
+.chat-log .msg.auto-continue,
+#chat-log .msg.auto-continue { background: #26282c; border: 1px solid var(--border); color: var(--muted); font-style: italic; font-size: 0.85rem; align-self: center; text-align: center; padding: 0.4rem 0.8rem; border-radius: 6px; max-width: 80%; }
+

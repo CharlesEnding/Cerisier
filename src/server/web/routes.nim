@@ -148,7 +148,7 @@ const toolTargetArg = {
   "read_file": "name", "write_file": "name", "write_tmp_file": "name", "check_installed": "name",
   "search_web": "query", "search_github": "query", "search_steam": "query",
   "search_youtube": "query", "read_webpage": "url",
-  "list_python_packages": "names"}.toTable
+  "list_python_packages": "names", "done": "reason"}.toTable
 
 proc toolTarget(call: ParsedToolCall): string =
   ## The argument shown after the tool name in the summary line.
@@ -312,6 +312,7 @@ proc renderChatPage(ctx: Context, requestedId: Option[int64]) {.async, gcsafe.} 
 
   let todosJson = $todosToJson(s.db.listTodos(currentId))
   let wd = s.db.getConversationWorkingDir(currentId)
+  let autoMode = s.db.getConversationAutoMode(currentId)
   ## Embedded in a <script>: make sure model-written text can't close the tag.
   let formatsScript = formatsJson(s.db).replace("<", "\\u003c")
   ## Per-tool "view" declarations for web/static/views.js (window.CERISIER_VIEWS).
@@ -330,6 +331,10 @@ proc renderChatPage(ctx: Context, requestedId: Option[int64]) {.async, gcsafe.} 
     <input id="workdir-input" type="text" value="{escapeAttr(wd)}" size="24" spellcheck="false"
       placeholder="/absolute/path" title="Tools run with this as their working directory; the auto_workdir permission auto-approves file tools whose paths stay inside it.">
     <button type="button" id="workdir-save">Set</button>
+    <label class="auto-toggle" title="Auto mode: tools requiring approval are denied; the agent keeps working until it calls `done`.">
+      <input type="checkbox" id="auto-toggle" {(if autoMode: " checked" else: "")}>
+      <span>Auto</span>
+    </label>
   </div>
   <div id="chat-log">{log}</div>
   <div id="chat-compose">
@@ -650,6 +655,17 @@ proc chatEffortPost*(ctx: Context) {.async, gcsafe.} =
   logInfo("routes", "conversation " & $convId & " effort set to '" & effort & "'")
   resp jsonResponse(%*{"success": true})
 
+proc chatAutoPost*(ctx: Context) {.async, gcsafe.} =
+  ## Toggle auto mode for a conversation. In auto mode the harness
+  ## auto-denies tools that require approval and sends a "continue" prompt
+  ## whenever the agent stops without calling `done`.
+  let s = getState()
+  let convId = parseBiggestInt(ctx.getPathParams("id")).int64
+  let auto = parseJson(ctx.request.body){"auto"}.getBool(false)
+  s.db.setConversationAutoMode(convId, auto)
+  logInfo("routes", "conversation " & $convId & " auto mode set to " & $auto)
+  resp jsonResponse(%*{"success": true, "auto": auto})
+
 const titleGenThreshold = 3 ## generate a topic title once a conversation reaches this many messages
 
 proc maybeGenerateTitle(s: AppState, convId: int64, sess: ChatSession,
@@ -687,6 +703,7 @@ type
     convId: int64
     generating: bool
     cancelled: bool
+    autoMode: bool
     pendingIds: seq[int64] ## tool calls waiting for an approve/deny click (denied if the turn is cancelled)
 
   TokenQueue = ref object
@@ -776,6 +793,19 @@ proc makeWebHooks(s: AppState, st: ChatTurnState): AgentHooks =
   proc emitEvent(ev: JsonNode) {.gcsafe.} =
     publish(st.convId, ev)
   proc askFn(toolCallId: int64, toolName, argsJson: string): Future[void] {.gcsafe.} =
+    if st.autoMode:
+      ## Auto mode: deny immediately with an explicit reason so the model
+      ## knows it must not wait for human approval and should work within
+      ## the tools available to it.
+      let msg = "auto mode: this tool requires human approval which is not available. " &
+        "Do not attempt to use tools that require approval. Work with the tools you have " &
+        "access to (read-only tools, built-in tools, and auto-permission tools). " &
+        "If you truly need a tool that requires approval, explain to the user what you " &
+        "would need and call `done`."
+      s.toolExecutor.deny(toolCallId, msg)
+      let fut = newFuture[void]("autoDeny")
+      fut.complete()
+      return fut
     let fut = newFuture[void]("pendingApproval")
     s.pendingApprovals[toolCallId] = fut
     st.pendingIds.add(toolCallId)
@@ -786,7 +816,8 @@ proc makeWebHooks(s: AppState, st: ChatTurnState): AgentHooks =
     result = fut
   proc cancelledFn(): bool {.gcsafe.} =
     st.cancelled
-  result = AgentHooks(emit: emitEvent, askApproval: askFn, isCancelled: cancelledFn)
+  result = AgentHooks(emit: emitEvent, askApproval: askFn, isCancelled: cancelledFn,
+                      autoMode: st.autoMode, doneCalled: false)
 
 proc executeApproved(s: AppState, convId, id: int64, toolName, argsJson: string) {.async, gcsafe.} =
   await s.toolExecutor.execute(convId, id, toolName, argsJson)
@@ -796,15 +827,19 @@ proc handleUserMessage(s: AppState, convId: int64,
                         st: ChatTurnState, content: string, fileIds: seq[int64]) {.async, gcsafe.} =
   st.generating = true
   st.cancelled = false
+  st.autoMode = s.db.getConversationAutoMode(convId)
   try:
     let userMsgId = s.orchestrator.appendMessage(convId, none(int64), "user", content)
     for fid in fileIds:
       s.db.attachFileToMessage(fid, userMsgId, convId)
     logInfo("ws", "conversation " & $convId & " user message (" & $content.len & " chars, " &
       $fileIds.len & " attachment(s))")
-    try:
+    while true:
+      if st.cancelled:
+        break
       let sess = await getOrCreateChatSession(s, convId)
-      let turn = await runAgentTurn(s.loop, convId, sess, makeWebHooks(s, st))
+      let hooks = makeWebHooks(s, st)
+      let turn = await runAgentTurn(s.loop, convId, sess, hooks)
       let finalReply = turn.reply
 
       if finalReply.content.len == 0 and not st.cancelled:
@@ -815,6 +850,7 @@ proc handleUserMessage(s: AppState, convId: int64,
                      else: "model returned an empty reply — check server logs"
         logError("ws", "conversation " & $convId & " got an EMPTY reply from the model: " & reason)
         publish(convId, %*{"type": "error", "content": reason})
+        break
       else:
         if finalReply.content.len == 0:
           logInfo("ws", "conversation " & $convId & " got an EMPTY reply from the model (cancelled=" & $st.cancelled & ")")
@@ -823,12 +859,30 @@ proc handleUserMessage(s: AppState, convId: int64,
             $finalReply.reasoning.len & " reasoning char(s), cancelled=" & $st.cancelled & ")")
         publish(convId, %*{"type": "assistant_message", "content": finalReply.content,
                            "reasoning": finalReply.reasoning, "cancelled": st.cancelled})
-      let newTitle = await maybeGenerateTitle(s, convId, sess, turn.history)
+
+      if not st.autoMode or hooks.doneCalled or st.cancelled:
+        break
+
+      ## Auto mode: the agent stopped without calling `done`. Send a continue
+      ## prompt and loop so it keeps working.
+      let continueMsg = "The harness sent this message automatically because you stopped " &
+        "without calling the `done` tool. In auto mode you must keep working until the " &
+        "user's request is fully resolved. If you have truly finished everything, call " &
+        "the `done` tool with a summary of what you accomplished. Otherwise, continue " &
+        "working. Do not ask questions or wait for human input."
+      discard s.orchestrator.appendMessage(convId, none(int64), "user", continueMsg)
+      publish(convId, %*{"type": "auto_continue", "content": "(auto: continuing...)"} )
+      logInfo("ws", "conversation " & $convId & " auto-mode continue sent")
+
+    if not st.cancelled:
+      let sess = await getOrCreateChatSession(s, convId)
+      let newTitle = await maybeGenerateTitle(s, convId, sess,
+        buildHistory(s.loop, convId, sess.entry.images))
       if newTitle.isSome:
         publish(convId, %*{"type": "title_updated", "title": newTitle.get()})
-    except CatchableError as e:
-      logError("ws", "conversation " & $convId & " chat turn failed: " & $e.name & ": " & e.msg)
-      publish(convId, %*{"type": "error", "content": e.msg})
+  except CatchableError as e:
+    logError("ws", "conversation " & $convId & " chat turn failed: " & $e.name & ": " & e.msg)
+    publish(convId, %*{"type": "error", "content": e.msg})
   finally:
     st.generating = false
 
