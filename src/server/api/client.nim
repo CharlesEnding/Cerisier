@@ -168,7 +168,8 @@ proc streamSse*(rc: ApiClient, path: string, body: JsonNode,
           detail = m
       except CatchableError:
         discard
-      raise newException(CatchableError, $code & ": " & detail)
+      logError("api", &"{code} from {fullPath} for a {payload.len}-byte request; raw reply: {errBody.strip()}")
+      raise newException(CatchableError, $code & ": " & detail & &" (request was {payload.len} bytes)")
     while true:
       if isCancelled():
         logInfo("api", "stream cancelled by caller")
