@@ -1,0 +1,42 @@
+{
+  "name": "git_clone",
+  "description": "Clone a Git repository into a destination directory. Requires user approval because it writes files.",
+  "kind": "python",
+  "entrypoint": "tools/scripts/git_clone.py",
+  "input_schema": {
+    "type": "object",
+    "required": ["url"],
+    "properties": {
+      "url": {
+        "type": "string",
+        "description": "Repository URL or local repository path to clone."
+      },
+      "destination": {
+        "type": "string",
+        "description": "Destination directory (optional; Git derives a name from the URL)."
+      },
+      "branch": {
+        "type": "string",
+        "description": "Optional branch or tag to check out."
+      },
+      "depth": {
+        "type": "integer",
+        "description": "Optional shallow-clone depth (positive integer)."
+      }
+    }
+  },
+  "output_schema": {
+    "type": "object",
+    "required": ["url", "destination", "output", "exit_code"],
+    "properties": {
+      "url": { "type": "string" },
+      "destination": { "type": "string" },
+      "output": { "type": "string" },
+      "exit_code": { "type": "integer" },
+      "truncated": { "type": "boolean" }
+    }
+  },
+  "timeout_ms": 300000,
+  "permission": "auto",
+  "path_args": ["destination"]
+}

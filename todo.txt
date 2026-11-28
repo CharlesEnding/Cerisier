@@ -8,6 +8,60 @@ Quality of life:
 * Write file tool should check for exiting file and warn of overwrite
 * Increase speed
 
+Bugs:
+* Unable to batch replace_text tool calls (conversation 118 at the end, kept being interrupted by reasoning instead of batching replace_text)
+  * Also modify the replace_text tool to allow multiple edits at once? Maybe?
+* Search return renderer always shows the result from the first search when the tool is called multiple times
+* Tool call: spawn_subagent (failed) Seems to break when the agent tries to return a result, not sure about that. I've seen an agent do work for a while then appear failed.  (conversation 116)
+    ```
+    {
+      "context": "DE: Xfce. Official site: https://www.xfce.org . Main source-code forge: https://gitlab.xfce.org (group 'xfce' holds the core modules; 'thunar' etc. in separate groups).",
+      "tools": [
+        "read_webpage",
+        "search_web",
+        "read_local_file",
+        "write_tmp_file"
+      ],
+      "task": "Research the *default programs/components* provided by the **Xfce** desktop environment. Default programs = the set of programs Xfce ships as its default desktop experience: its own core components plus apps bundled as defaults. Cover the main functional roles: desktop/session manager, window manager, panel, launcher/application menu (whichever launcher Xfce uses by default), file manager, terminal emulator, settings manager, task manager, notification daemon, power manager, plus other signature default apps (e.g. Xfce's default text editor, wallpaper, screensaver, clipboard).\n\nFor each program, return its OFFICIAL SOURCE-CODE REPOSITORY URL on https://gitlab.xfce.org . Use the web: search_web to find each program's repo, read_webpage to fetch and CONFIRM the repo URL. To verify a URL, fetch it with read_webpage once and check the fetched page is the correct repository (confirm repo title/name). If the repo already appears on an official Xfce listing page you fetched from the forge, that listing counts as verification; otherwise fetch the repo URL to confirm it exists. Do NOT guess URLs — if you cannot confirm, omit or mark 'unverified'. Prefer the official Xfce project listing (https://www.xfce.org/projects or the gitlab group page) which lists many repos at once. Use the GitLab API sparingly.\n\nReturn ONLY a markdown table: Program | Repository URL | Role/Type | Maintained by DE or Upstream | Verified (how)\nThen a 'Sources:' line. Focus on default/core programs, not optional plugins."
+    }
+
+    400: Bad request (invalid_request_error)
+    Async traceback:
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/system.nim(568) eventLoop
+      /home/etienne/.nimble/pkgs2/httpx-0.3.8-31ef637d4136a2c7deebce51c02c27145692d4f5/httpx.nim(416) processEvents
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/pure/asyncdispatch.nim(1711) poll
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/pure/asyncdispatch.nim(1452) runOnce
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/system/threadimpl.nim(269) processPendingCallbacks
+      /persistent/Cerisier/src/server/api/client.nim(171) streamSse (Async)
+    Exception message: 400: Bad request (invalid_request_error)
+    ```
+
+    ```
+    Tool call: spawn_subagent (failed)
+
+    {
+      "context": "DE: LXDE. Official site: https://lxde.org . Main source-code forge: https://github.com/lxde (org 'lxde'). Core often called 'lxde-core'.",
+      "tools": [
+        "read_webpage",
+        "search_web",
+        "read_local_file",
+        "write_tmp_file"
+      ],
+      "task": "Research the *default programs/components* provided by the **LXDE** desktop environment. Default programs = the set of programs LXDE ships as its default desktop experience (its core set plus apps bundled as defaults). Cover the main functional roles: session manager, window manager, panel, launcher/application menu, file manager (PCManFM), terminal emulator, settings manager, task manager, plus other signature default apps (e.g. LXDE's default text editor, wallpaper, screensaver).\n\nFor each program, return its OFFICIAL SOURCE-CODE REPOSITORY URL on https://github.com/lxde . Use the web: search_web to find each program's repo, read_webpage to fetch and CONFIRM the repo URL. To verify, fetch it with read_webpage once and check the fetched page is the correct repository (confirm repo title/name). Repos already shown on an official LXDE listing page you fetched count as verified; otherwise fetch the repo URL. Do NOT guess — omit or mark 'unverified' if unsure. Use the GitHub API sparingly.\n\nReturn ONLY a markdown table: Program | Repository URL | Role/Type | Maintained by DE or Upstream | Verified (how)\nThen a 'Sources:' line. Focus on default/core programs."
+    }
+
+    400: Bad request (invalid_request_error)
+    Async traceback:
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/system.nim(568) eventLoop
+      /home/etienne/.nimble/pkgs2/httpx-0.3.8-31ef637d4136a2c7deebce51c02c27145692d4f5/httpx.nim(416) processEvents
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/pure/asyncdispatch.nim(1711) poll
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/pure/asyncdispatch.nim(1452) runOnce
+      /home/etienne/.choosenim/toolchains/nim-#devel/lib/system/threadimpl.nim(269) processPendingCallbacks
+      /persistent/Cerisier/src/server/api/client.nim(171) streamSse (Async)
+    Exception message: 400: Bad request (invalid_request_error)
+    ```
+
+
 Small Features:
 * Add read-only mode w/ reason
 * Add automatic "Continue if you're not finished" response by harness to LLM
