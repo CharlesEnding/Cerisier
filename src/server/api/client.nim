@@ -95,7 +95,10 @@ type
   LineBuf = ref object
     data: string
 
-proc nextLine(socket: AsyncSocket, buf: LineBuf): Future[Option[string]] {.async.} =
+const idleLimitMs = 600_000 ## longest the backend may stay silent (long prompt processing is silent)
+
+proc nextLine(socket: AsyncSocket, buf: LineBuf,
+              isCancelled: proc(): bool {.gcsafe.}): Future[Option[string]] {.async.} =
   ## Buffered line reader over a raw socket. `AsyncSocket.recvLine` reads
   ## one byte at a time internally, which is fine for a short HTTP header
   ## block but tanks throughput badly for a token-per-line SSE stream (this
@@ -109,7 +112,17 @@ proc nextLine(socket: AsyncSocket, buf: LineBuf): Future[Option[string]] {.async
       let line = buf.data[0 ..< idx]
       buf.data = buf.data[idx + 1 .. ^1]
       return some(line)
-    let chunk = await socket.recv(8192)
+    let pending = socket.recv(8192)
+    var waited = 0
+    while not pending.finished:
+      if await withTimeout(pending, 10000):
+        break
+      waited += 10000
+      if isCancelled():
+        return none(string)
+      if waited >= idleLimitMs:
+        raise newException(IOError, "the model backend sent nothing for " & $(idleLimitMs div 1000) & " s")
+    let chunk = await pending
     if chunk.len == 0:
       if buf.data.len > 0:
         let line = buf.data
@@ -124,7 +137,7 @@ proc streamSse*(rc: ApiClient, path: string, body: JsonNode,
   ## POSTs `body` and reads the Server-Sent Events reply over a raw async
   ## socket, awaiting `onData` with the payload of each `data:` line as it
   ## arrives (the terminating `[DONE]` is not passed on). Raises with the
-  ## server's message on a non-2xx status. No read timeout: generation time
+  ## server's message on a non-2xx status. Silence longer than `idleLimitMs` fails: generation time
   ## is unbounded. `isCancelled` is polled between lines.
   let payload = $body
   let socket = newAsyncSocket()
@@ -139,14 +152,14 @@ proc streamSse*(rc: ApiClient, path: string, body: JsonNode,
       "Connection: close\r\n\r\n" & payload
     await socket.send(request)
     logInfo("api", &"request sent ({payload.len} bytes), awaiting response")
-    let statusLine = await nextLine(socket, buf)
+    let statusLine = await nextLine(socket, buf, isCancelled)
     if statusLine.isNone:
       raise newException(IOError, "connection closed before an HTTP response was received")
     let parts = statusLine.get().strip().split(' ', maxsplit = 2)
     let code = if parts.len >= 2: parseInt(parts[1]) else: 0
     var sawHeaders = false
     while true:
-      let lineOpt = await nextLine(socket, buf)
+      let lineOpt = await nextLine(socket, buf, isCancelled)
       if lineOpt.isNone:
         break ## connection closed before headers finished
       if lineOpt.get().strip().len == 0:
@@ -157,7 +170,7 @@ proc streamSse*(rc: ApiClient, path: string, body: JsonNode,
     if code < 200 or code >= 300:
       var errBody = ""
       while errBody.len < 8192:
-        let lineOpt = await nextLine(socket, buf)
+        let lineOpt = await nextLine(socket, buf, isCancelled)
         if lineOpt.isNone:
           break
         errBody.add(lineOpt.get() & "\n")
@@ -174,9 +187,9 @@ proc streamSse*(rc: ApiClient, path: string, body: JsonNode,
       if isCancelled():
         logInfo("api", "stream cancelled by caller")
         break
-      let lineOpt = await nextLine(socket, buf)
+      let lineOpt = await nextLine(socket, buf, isCancelled)
       if lineOpt.isNone:
-        break ## socket closed
+        break ## socket closed or cancelled
       let trimmed = lineOpt.get().strip()
       if trimmed.len == 0 or not trimmed.startsWith("data:"):
         continue
