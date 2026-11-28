@@ -1,6 +1,6 @@
 {
   "name": "git_clone",
-  "description": "Clone a Git repository into a destination directory. Requires user approval because it writes files.",
+  "description": "Clone a Git repository into a destination directory.",
   "kind": "python",
   "entrypoint": "tools/scripts/git_clone.py",
   "input_schema": {

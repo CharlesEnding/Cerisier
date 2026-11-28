@@ -75,7 +75,7 @@ if __name__ == "__main__":
 | Field | Required | Notes |
 |---|---|---|
 | `name` | yes | The callable name; must match the `<name>` part of the file. |
-| `description` | yes | What the tool does — the model decides to use it from this. |
+| `description` | yes | What the tool does — the model decides to use it from this. DO NOT INCLUDE THE PERMISSION OR REPEAT OTHER PARAMETERS HERE. |
 | `kind` | yes | Currently `"python"`. |
 | `entrypoint` | yes | Path **relative to the project root**, e.g. `tools/scripts/foo.py`. The registry resolves it from the parent of `tools/`, so write it exactly like this. |
 | `input_schema` | yes | JSON Schema object. `required` lists mandatory args; give every arg a `description`. |
