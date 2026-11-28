@@ -124,6 +124,36 @@ proc isWithinWorkingDir*(workdir, manifestPathArgs: string, argsJson: string): b
       return false
   return true
 
+proc isWithinTmp*(manifestPathArgs: string, argsJson: string): bool =
+  ## True when every declared path argument resolves under /tmp.
+  let names = manifestPathArgs.split(",")
+  if names.len == 0 or (names.len == 1 and names[0].strip().len == 0):
+    return false
+  var args: JsonNode
+  try:
+    args = parseJson(argsJson)
+  except CatchableError:
+    return false
+  if args.kind != JObject:
+    return false
+  let tmp = absolutePath("/tmp")
+  for name in names:
+    let key = name.strip()
+    if key.len == 0:
+      continue
+    if not args.hasKey(key):
+      continue
+    let val = args[key]
+    if val.kind != JString:
+      return false
+    let p = val.getStr()
+    if p.len == 0:
+      return false
+    let target = absolutePath(p)
+    if not resolveWithin(tmp, target):
+      return false
+  return true
+
 proc requestToolCall*(ex: ToolExecutor, convId, messageId: int64, toolName, argsJson: string): int64 =
   ## Always creates a tool_calls row. Resolves the effective permission
   ## (session override, else the manifest's own) and, for `auto`/`deny`,
@@ -156,7 +186,8 @@ proc requestToolCall*(ex: ToolExecutor, convId, messageId: int64, toolName, args
       ex.db.setToolCallStatus(id, $tcsApproved)
   of ptAutoWorkdir:
     let wd = ex.workingDirFor(convId)
-    if isWithinWorkingDir(wd, manifest.pathArgs.join(","), argsJson):
+    if isWithinWorkingDir(wd, manifest.pathArgs.join(","), argsJson) or
+       (toolName == "read_local_file" and isWithinTmp(manifest.pathArgs.join(","), argsJson)):
       if errors.len > 0:
         ex.db.setToolCallResult(id, $tcsValidationFailed, failure(schemaErrorsMsg(errors)))
       else:
