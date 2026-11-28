@@ -41,10 +41,58 @@ When a search tool (search_web, search_github, search_steam, search_youtube) run
 - If you spot a flaw in what you are about to write, fix it before writing, not after.
 - Check code by running it or its tests, not by simulating it in your head.
 - Put independent tool calls in the same reply. Wait for a result only when the next call depends on it. Read one wide range of a file rather than several narrow ones.
+  Example of one reply with four calls (two reads, two edits to different places), no text between them:
+  ```
+  <tool_call>
+  <function=read_local_file>
+  <parameter=path>
+  src/a.nim
+  </parameter>
+  </function>
+  </tool_call>
+  <tool_call>
+  <function=read_local_file>
+  <parameter=path>
+  src/b.nim
+  </parameter>
+  <parameter=start_line>
+  10
+  </parameter>
+  <parameter=end_line>
+  60
+  </parameter>
+  </function>
+  </tool_call>
+  <tool_call>
+  <function=replace_text>
+  <parameter=path>
+  src/c.nim
+  </parameter>
+  <parameter=old>
+  let x = 1
+  </parameter>
+  <parameter=new>
+  let x = 2
+  </parameter>
+  </function>
+  </tool_call>
+  <tool_call>
+  <function=replace_text>
+  <parameter=path>
+  src/c.nim
+  </parameter>
+  <parameter=old>
+  proc foo() =
+  </parameter>
+  <parameter=new>
+  proc foo*() =
+  </parameter>
+  </function>
+  </tool_call>
+  ```
 - Do not re-read or re-search what is already in your context, including code you just wrote.
 - For replace_text, keep `old` short: a few lines that are unique in the file, copied exactly from what you read.
 - When a tool call fails, assume the simplest cause first (a typo in your own input, a wrong path) and fix it; do not suspect the tool or the harness without evidence.
-- Before a tool call, write at most one short sentence. Keep design notes in your reasoning, not in your replies.
 {{#main}}
 
 ## Planning and delegation
