@@ -1,6 +1,6 @@
 {
   "name": "search_web",
-  "description": "Search the web and return results as rich embed cards (title, url, snippet). Uses Bing with DuckDuckGo as a fallback.",
+  "description": "Search the web and return results as rich embed cards (title, url, snippet). Keyless engines, no API key: by default queries several at once (parallel, exa, keenable, youcom, firecrawl, duckduckgo) and fuses them with Reciprocal Rank Fusion.",
   "kind": "python",
   "entrypoint": "tools/scripts/search_web.py",
   "input_schema": {
@@ -9,7 +9,7 @@
     "properties": {
       "query": {"type": "string", "description": "Search terms."},
       "max_results": {"type": "integer", "description": "Number of results to return (default 10, max 50)."},
-      "engine": {"type": "string", "description": "Preferred engine: bing|duckduckgo|auto (default bing; falls back automatically)."}
+      "engine": {"type": "string", "description": "Engine to use: auto|parallel|exa|keenable|youcom|firecrawl|ddg (default auto = query all and fuse; alias duckduckgo->ddg)."}
     }
   },
   "output_schema": {
@@ -21,7 +21,7 @@
       "query": {"type": "string"},
       "results": {"type": "array", "items": {"type": "object"}},
       "text": {"type": "string"},
-      "engine": {"type": "string"}
+      "engine": {"type": "string", "description": "Engine(s) that returned results (comma-separated under auto)."}
     }
   },
   "timeout_ms": 30000,

@@ -1,28 +1,55 @@
 Quality of life:
 * Add a system prompt page with editable prompt.
-* Have subagent calls be titled after what they do. A single line that's expandable. Maybe cerisier only.
+* Have subagent calls be titled after what they do. A single line that's expandable.
 * Command summary. A command tool call should explain what it does and whether it's safe.
 * Render reasoning in a prettier way in the client (formatting, paragraphs,...)
 * write_local_file tools should have pretty rendering of file contents (it's not a result it's a param)
+* Resizable input field
+* Write file tool should check for exiting file and warn of overwrite
+* Increase speed
 
-Features:
+Small Features:
+* Add read-only mode w/ reason
+* Add automatic "Continue if you're not finished" response by harness to LLM
 * Adaptive reasoning effort (the agent chooses it himself)
-* Add folder awareness and foldable file panel
 * Mixed tool call -> Zed + Cerisier rather than alternatives. We need to be able to spawn subagent but also read and modify files using Zed's tools.
-* Different subagent types with different permissions and launch permissions:
-    thinking agent with no command -> automatic launch, subagent launch should take a reasoning effort
-* Fix bing search (adversarial garbage data return, choose another provider)
 * Handle empty replies:
   [11:01:38] ERROR ws: conversation 63 got an EMPTY reply from the model: model returned an empty reply — check server logs
-* Add modular custom formats for data (like youtube search)
 * Use two replies worth of reasoning so the user can steer and not lose the agent's reasoning
-* Virtual filesystem with files, check builtin it seems we have a half built mechanism
-  * Adaptive context pull files in and out so we don't have to keep querying them
-  * Where to put it in context?
-* Allow automatic denial of any ask tools with reason (user wants to leave it running in the background)
 * Build Cerisier marketplace: tools, formats, docsets, skills, workflows possibly
     Tools should show their renders, LOC, permissions, requirements
-* Add projects (multiple chat, share some folder & settings)
 * Add example w/ input & output to each tool manifest
 * Add skill list to system prompt
 * Add modified files list in the bottom, figure out the ui so it's not too big vertically with the todo list, add a diff viewer as well, open it in a new tab
+* Steering
+* Fork conversation
+* Edit past message
+* Copy message icon
+* Prompt caching
+* Background agents
+* Scheduled tasks
+* Hooks & lifecycle events
+* Whatsapp/Telegram integration
+* Manual context management
+  * Cut context here bar with scissors
+  * Get rid of tool answers
+* Add commandline panel
+* Add panel to write files and temp files
+
+Major features:
+* Better sub-agents
+  * read-only mode
+    * auto-denial of commands
+  * reasoning parameter
+* Format modularity
+* File context management
+  * Read file tool should remove previous file from context if it was the same file AND we are running out of context.
+* Sandbox
+* Projects
+  * Add folder awareness and foldable file panel
+  * Multiple chats per project
+  * Memory
+* MCPs
+* Provider interfaces
+* Theming
+* Virtual git repository
