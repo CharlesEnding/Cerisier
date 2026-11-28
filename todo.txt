@@ -9,6 +9,7 @@ Quality of life:
 * Increase speed
 
 Bugs:
+* Hang (123)
 * Unable to batch replace_text tool calls (conversation 118 at the end, kept being interrupted by reasoning instead of batching replace_text)
   * Also modify the replace_text tool to allow multiple edits at once? Maybe?
 * Search return renderer always shows the result from the first search when the tool is called multiple times
@@ -63,8 +64,7 @@ Bugs:
 
 
 Small Features:
-* Add read-only mode w/ reason
-* Add automatic "Continue if you're not finished" response by harness to LLM
+* Add continue subagent feature for subagents that haven't returned an output (just a message like "I'll work on the output now" and stopped) or crashed
 * Adaptive reasoning effort (the agent chooses it himself)
 * Mixed tool call -> Zed + Cerisier rather than alternatives. We need to be able to spawn subagent but also read and modify files using Zed's tools.
 * Handle empty replies:

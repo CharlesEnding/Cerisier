@@ -117,16 +117,17 @@ proc runSubAgentCall(env: LoopEnv, convId, assistantMsgId: int64, hooks: AgentHo
       parentMessageId: assistantMsgId, model: sess.entry, hooks: hooks)
     var res = SubAgentResult(ok: false, report: "", error: "", rounds: 0)
     try:
-      res = await runSubAgent(senv, a["task"].getStr(), a{"context"}.getStr(""), allow)
+      res = await runSubAgent(senv, a["task"].getStr(), a{"context"}.getStr(""), allow,
+                              a{"continue_id"}.getBiggestInt(0).int64)
     except CatchableError as e:
       res.error = e.msg
       logError("subagent", "crashed: " & $e.name & ": " & e.msg)
     if res.ok:
       status = $tcsSucceeded
-      outJson = $(%*{"ok": true, "data": {"report": res.report, "rounds": res.rounds}})
+      outJson = $(%*{"ok": true, "data": {"report": res.report, "rounds": res.rounds, "subagent_id": res.id}})
     else:
       let reason = if res.error.len > 0: res.error else: "the sub-agent failed"
-      outJson = $(%*{"ok": false, "error": reason})
+      outJson = $(%*{"ok": false, "error": reason, "subagent_id": res.id})
   env.db.setToolCallResult(tcId, status, outJson)
   hooks.emit(%*{"type": "tool_call_result", "id": tcId, "name": subagentToolName,
                 "args": argsJson, "status": status, "result": outJson})

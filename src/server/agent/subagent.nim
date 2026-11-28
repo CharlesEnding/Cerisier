@@ -50,23 +50,45 @@ type
     report*: string
     error*: string
     rounds*: int
+    id*: int64   ## pass back as `continue_id` to resume this sub-agent
 
-proc runSubAgent*(env: SubAgentEnv, task, context: string, allow: seq[string]): Future[SubAgentResult] {.async.} =
+proc runSubAgent*(env: SubAgentEnv, task, context: string, allow: seq[string],
+                  continueId: int64 = 0): Future[SubAgentResult] {.async.} =
   let db = env.db
   var fullTask = task.strip()
-  if context.strip().len > 0:
+  if continueId == 0 and context.strip().len > 0:
     fullTask.add("\n\nContext:\n" & context.strip())
-
-  let rootId = db.addMessage(env.convId, some(env.parentMessageId), "user", fullTask)
-  let sess = newChatSession(db, env.api, env.convId, some(rootId), env.model, "subagent")
-  discard db.addTurn(sess.id, "user", fullTask)
-  logInfo("subagent", "started (task " & $fullTask.len & " chars, model " & env.model.name & ")")
-  env.hooks.emit(%*{"type": "subagent_start", "id": rootId, "task": fullTask})
 
   let systemPrompt = buildSystemPrompt(db, env.registry, env.convId, env.promptFile, forSubAgent = true, allow = allow) &
     "\n\n" & subAgentInstructions
-  var history: seq[ChatMsg] = @[chatMsg("system", systemPrompt), chatMsg("user", fullTask)]
+  var history: seq[ChatMsg] = @[chatMsg("system", systemPrompt)]
   var res = SubAgentResult(ok: false, report: "", error: "", rounds: 0)
+
+  var rootId: int64
+  if continueId > 0:
+    # Replay the stored transcript (reasoning is not resent), then add the follow-up.
+    rootId = continueId
+    var found = false
+    for row in db.messagesForConversation(env.convId):
+      if row[0] == rootId:
+        found = row[1].len > 0 and row[2] == "user"
+      if row[0] == rootId or row[1] == $rootId:
+        if row[2] in ["user", "assistant", "tool"]:
+          history.add(chatMsg(row[2], row[3]))
+    if not found:
+      res.error = "no sub-agent with id " & $continueId & " in this conversation"
+      return res
+    discard db.addMessage(env.convId, some(rootId), "user", fullTask)
+    history.add(chatMsg("user", fullTask))
+  else:
+    rootId = db.addMessage(env.convId, some(env.parentMessageId), "user", fullTask)
+    history.add(chatMsg("user", fullTask))
+  res.id = rootId
+  let sess = newChatSession(db, env.api, env.convId, some(rootId), env.model, "subagent")
+  discard db.addTurn(sess.id, "user", fullTask)
+  logInfo("subagent", (if continueId > 0: "resumed " & $rootId else: "started") &
+          " (task " & $fullTask.len & " chars, model " & env.model.name & ")")
+  env.hooks.emit(%*{"type": "subagent_start", "id": rootId, "task": fullTask})
 
   let isCancelled = proc(): bool {.gcsafe.} =
     env.hooks.isCancelled()

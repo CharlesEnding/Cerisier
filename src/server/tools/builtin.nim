@@ -52,8 +52,8 @@ proc builtinSpecs*(): seq[BuiltinSpec] =
       subAgentOk: false),
     BuiltinSpec(
       name: subagentToolName,
-      description: "Delegate a self-contained task to a sub-agent that starts with an EMPTY context and only returns a final report, so this conversation's context stays small. Put everything it needs in task/context (file names, constraints, the format you want back). Optionally restrict it to some tools.",
-      inputSchema: """{"type":"object","required":["task"],"properties":{"task":{"type":"string"},"context":{"type":"string"},"tools":{"type":"array","items":{"type":"string"}}}}""",
+      description: "Delegate a self-contained task to a sub-agent that starts with an EMPTY context and only returns a final report, so this conversation's context stays small. Put everything it needs in task/context (file names, constraints, the format you want back). Optionally restrict it to some tools. If a sub-agent stopped without a real report or failed, call again with continue_id set to its subagent_id and task set to the follow-up instruction; it resumes with its earlier work.",
+      inputSchema: """{"type":"object","required":["task"],"properties":{"task":{"type":"string"},"context":{"type":"string"},"tools":{"type":"array","items":{"type":"string"}},"continue_id":{"type":"integer"}}}""",
       subAgentOk: false),
     BuiltinSpec(
       name: "write_file",
