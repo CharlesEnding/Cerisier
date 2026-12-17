@@ -68,8 +68,8 @@ proc builtinSpecs*(): seq[BuiltinSpec] =
       subAgentOk: true),
     BuiltinSpec(
       name: "view_image",
-      description: "Look at an image file from this conversation (png, jpeg, gif, webp, bmp), identified by name. The image is shown to you right after this call's result.",
-      inputSchema: """{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}""",
+      description: "Look at an image (png, jpeg, gif, webp, bmp) with your vision. Give EITHER name (a file in this conversation) OR path (an absolute path of an image file on the local machine; no copying or write_file needed). The image is shown to you right after this call's result.",
+      inputSchema: """{"type":"object","properties":{"name":{"type":"string"},"path":{"type":"string"}}}""",
       subAgentOk: false),
     BuiltinSpec(
       name: "list_files",
@@ -169,6 +169,19 @@ proc runReadFile(env: BuiltinEnv, args: JsonNode): BuiltinResult =
     fail("could not read the file: " & e.msg)
 
 proc runViewImage(env: BuiltinEnv, args: JsonNode): BuiltinResult =
+  let localPath = args{"path"}.getStr()
+  if localPath.len > 0:
+    let mime = guessMime(extractFilename(localPath), "")
+    if not isAbsolute(localPath) or not fileExists(localPath):
+      return fail("path must be an absolute path of an existing file")
+    if not isVisionImage(mime):
+      return fail("'" & localPath & "' is not a supported image (" & mime & ")")
+    let size = getFileSize(localPath)
+    if size > maxImageBytes:
+      return fail("image is too large (limit " & humanSize(maxImageBytes.int64) & ")")
+    return succeed(%*{"path": localPath, "mime": mime, "size": size, "image_path": localPath})
+  if args{"name"}.getStr().len == 0:
+    return fail("give either name or path")
   let name = sanitizeFileName(args["name"].getStr())
   let rec = env.db.findFileByName(env.convId, name)
   if rec.isNone:

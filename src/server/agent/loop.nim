@@ -43,10 +43,16 @@ proc dropLeadingStamps(text: string): string =
   text[i .. ^1]
 proc viewedImage(env: LoopEnv, toolResult: string, visionOk: bool): string =
   ## data: URI for a successful view_image result, or "" (not one / cannot be shown).
-  if not visionOk or "image_file_id" notin toolResult:
+  if not visionOk or "image_" notin toolResult:
     return ""
   try:
-    let id = parseJson(toolResult){"data"}{"image_file_id"}.getBiggestInt(0)
+    let data = parseJson(toolResult){"data"}
+    let localPath = data{"image_path"}.getStr()
+    if localPath.len > 0:
+      if not fileExists(localPath):
+        return ""
+      return "data:" & data{"mime"}.getStr() & ";base64," & encode(readFile(localPath))
+    let id = data{"image_file_id"}.getBiggestInt(0)
     if id == 0:
       return ""
     let f = env.db.getFile(id)
