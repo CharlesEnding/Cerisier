@@ -12,6 +12,7 @@ import ./tools/executor
 import ./tools/mcp_manager
 import ./web/routes
 import ./web/openai
+import ./web/sort
 
 proc startMcp(m: McpManager, configs: seq[McpServerConfig], reg: ToolRegistry) {.async.} =
   await m.startAll(configs)
@@ -78,6 +79,13 @@ when isMainModule:
   app.post("/skills/delete", skillsDeletePost)
   app.get("/formats", formatsPage)
   app.post("/formats/new", formatsNewPost)
+  app.get("/sort", sortPage)
+  app.post("/sort/scan", sortScan)
+  app.get("/sort/img/{job}/{idx}", sortImage)
+  app.post("/sort/start", sortStart)
+  app.post("/sort/cancel", sortCancel)
+  app.get("/sort/status/{job}", sortStatus)
+  app.post("/sort/apply", sortApply)
   app.get("/ws/chat/{id}", wsChat)
   app.get("/static/{file}", staticAsset)
   app.get("/views/{name}", viewGet)

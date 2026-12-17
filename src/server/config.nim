@@ -32,6 +32,7 @@ type
     toolsDir*: string           ## directory of *.tool.json manifests
     promptFile*: string         ## system prompt template
     mcpServersFile*: string     ## path to mcp_servers.json (optional)
+    sorterUrl*: string          ## SigLIP2 service (services/siglip) for the image sorter, e.g. http://host:8100
 
 const
   defaultMaxTokens* = 8192
@@ -121,8 +122,10 @@ proc loadConfig*(root: string, configPath: string = ""): Config =
     of "tools_dir": result.toolsDir = value
     of "prompt_file": result.promptFile = value
     of "mcp_servers_file": result.mcpServersFile = value
+    of "sorter_url": result.sorterUrl = value
     else: discard
   result.apiUrl = result.apiUrl.strip(chars = {'/'}, leading = false)
+  result.sorterUrl = result.sorterUrl.strip(chars = {'/'}, leading = false)
   result.apiKey = readSecret(apiKeyEnv, apiKeyFile)
   result.serverToken = readSecret(serverTokenEnv, serverTokenFile)
   result.models = loadModels(result.modelsFile)

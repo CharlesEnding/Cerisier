@@ -11,6 +11,7 @@ const sidebarLinks = [
   ("/tools", "Tools"),
   ("/skills", "Skills"),
   ("/formats", "Formats"),
+  ("/sort", "Image sorter"),
 ]
 
 proc renderSidebar(active: string): string =

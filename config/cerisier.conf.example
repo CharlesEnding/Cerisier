@@ -19,3 +19,6 @@ api_url = http://192.168.1.6:8000/v1
 
 # Enables load/unload buttons; needs a backend that implements /models/load|unload.
 # model_management = false
+
+# SigLIP2 service (services/siglip, see its README) used by the Image sorter page.
+# sorter_url = http://192.168.1.6:8100

@@ -1,0 +1,13 @@
+[Unit]
+Description=Cerisier SigLIP2 image classifier
+After=network.target
+
+[Service]
+# Edit the paths below, then follow README.md.
+WorkingDirectory=%h/Cerisier/services/siglip
+ExecStart=%h/Cerisier/services/siglip/venv/bin/python server.py --host 0.0.0.0 --port 8100
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
