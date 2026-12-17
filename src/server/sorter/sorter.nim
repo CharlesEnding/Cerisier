@@ -41,6 +41,7 @@ const
   imageExts = [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"]
   maxImageBytes = 64 * 1024 * 1024
   maxConsecutiveFailures = 3
+  classifierConcurrency = 8   ## requests in flight; the service batches them
   thumbScanAhead = 64   ## pending thumbnails checked past the cursor per poll
 
 proc thumbKey(path: string): string =
@@ -274,17 +275,23 @@ proc prepareRun*(id: int, labels: seq[Label]): string =
     jobs[id].fatal = ""
 
 proc runJob*(id: int, sorterUrl: string) {.async.} =
+  ## Several requests stay in flight so the service can batch them on the GPU.
   var failures = 0
   var fatal = ""
-  try:
-    var count = 0
-    var labels: seq[Label]
-    var captions: seq[string]
-    locked:
-      count = jobs[id].items.len
-      labels = jobs[id].labels
-    for l in labels: captions.add l.caption
-    for i in 0 ..< count:
+  var next = 0
+  var count = 0
+  var labels: seq[Label]
+  var captions: seq[string]
+  locked:
+    count = jobs[id].items.len
+    labels = jobs[id].labels
+  for l in labels: captions.add l.caption
+
+  proc worker() {.async.} =
+    while fatal.len == 0:
+      let i = next
+      if i >= count: break
+      inc next
       var path, name = ""
       var skip, stop = false
       locked:
@@ -292,7 +299,9 @@ proc runJob*(id: int, sorterUrl: string) {.async.} =
         stop = jobs[id].cancelled
         path = jobs[id].items[i].path
         name = jobs[id].items[i].name
-      if stop: break
+      if stop:
+        next = count
+        break
       if skip: continue
       var r = await classifyOne(sorterUrl, captions, path)
       if r.transport:
@@ -307,7 +316,6 @@ proc runJob*(id: int, sorterUrl: string) {.async.} =
           inc failures
           if failures >= maxConsecutiveFailures:
             fatal = "stopped after repeated classifier failures: " & r.err
-            break
         continue
       failures = 0
       var best = 0
@@ -318,6 +326,11 @@ proc runJob*(id: int, sorterUrl: string) {.async.} =
         jobs[id].items[i].label = labels[best].folder
         jobs[id].items[i].score = r.scores[best]
         jobs[id].items[i].error = ""
+
+  try:
+    var workers: seq[Future[void]]
+    for _ in 1 .. classifierConcurrency: workers.add worker()
+    await all(workers)
   except CatchableError as e:
     fatal = e.msg
   locked:

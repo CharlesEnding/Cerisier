@@ -8,7 +8,7 @@ POST /classify  {"labels": [...captions, used as-is...], "image": "<base64 file 
   -> 422 {"error": "..."}             this image could not be decoded/processed
 GET  /health    -> 200 {"ok": true, "model": ...}
 """
-import argparse, base64, io, json, threading
+import argparse, base64, io, json, queue, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import torch
@@ -17,14 +17,17 @@ from transformers import AutoModel, AutoProcessor
 
 args = None
 model = processor = None
-lock = threading.Lock()
+jobs = queue.Queue()  # preprocessed requests waiting for the GPU worker
+MAX_BATCH = 16
+BATCH_WAIT = 0.01     # seconds to wait for more requests before running a partial batch
 text_cache = {}  # tuple(labels) -> normalized text embeddings
 
 
 def load():
     global model, processor
-    processor = AutoProcessor.from_pretrained(args.model)
-    model = AutoModel.from_pretrained(args.model, torch_dtype=torch.float16).to("cuda").eval()
+    processor = AutoProcessor.from_pretrained(args.model, use_fast=True)
+    model = AutoModel.from_pretrained(args.model, torch_dtype=torch.float16,
+                                      attn_implementation="sdpa").to("cuda").eval()
 
 
 def text_features(labels):
@@ -42,14 +45,45 @@ def text_features(labels):
 
 
 def classify(labels, data):
+    """Runs on the request thread: CPU preprocessing, then waits for the GPU worker."""
     img = Image.open(io.BytesIO(data)).convert("RGB")
-    with lock, torch.no_grad():
-        t = text_features(labels)
-        inputs = processor(images=img, return_tensors="pt").to("cuda")
-        v = model.get_image_features(pixel_values=inputs["pixel_values"].half())
+    pixels = processor(images=img, return_tensors="pt")["pixel_values"]
+    job = {"labels": labels, "pixels": pixels, "done": threading.Event()}
+    jobs.put(job)
+    job["done"].wait()
+    if "error" in job:
+        raise job["error"]
+    return job["scores"]
+
+
+def run_batch(batch):
+    with torch.no_grad():
+        px = torch.cat([j["pixels"] for j in batch]).to("cuda", torch.float16, non_blocking=True)
+        v = model.get_image_features(pixel_values=px)
         v = v / v.norm(dim=-1, keepdim=True)
-        logits = v @ t.T * model.logit_scale.exp() + model.logit_bias
-        return torch.sigmoid(logits)[0].float().cpu().tolist()
+        scale, bias = model.logit_scale.exp(), model.logit_bias
+        for i, j in enumerate(batch):
+            logits = v[i:i + 1] @ text_features(j["labels"]).T * scale + bias
+            j["scores"] = torch.sigmoid(logits)[0].float().cpu().tolist()
+
+
+def gpu_worker():
+    while True:
+        batch = [jobs.get()]
+        try:
+            while len(batch) < MAX_BATCH:
+                batch.append(jobs.get(timeout=BATCH_WAIT))
+        except queue.Empty:
+            pass
+        try:
+            run_batch(batch)
+        except Exception as e:
+            if isinstance(e, torch.cuda.OutOfMemoryError):
+                torch.cuda.empty_cache()
+            for j in batch:
+                j["error"] = e
+        for j in batch:
+            j["done"].set()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -97,5 +131,6 @@ if __name__ == "__main__":
     p.add_argument("--model", default="google/siglip2-so400m-patch14-384")
     args = p.parse_args()
     load()
+    threading.Thread(target=gpu_worker, daemon=True).start()
     print(f"serving {args.model} on {args.host}:{args.port}", flush=True)
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
