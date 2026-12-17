@@ -1,0 +1,10 @@
+[
+  {
+    "name": "blender",
+    "command": "uvx",
+    "args": ["--from", "git+https://projects.blender.org/lab/blender_mcp.git#subdirectory=mcp", "blender-mcp"],
+    "env": {},
+    "enabled": true,
+    "timeout_ms": 120000
+  }
+]

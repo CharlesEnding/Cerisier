@@ -9,8 +9,13 @@ import ./api/[client, session]
 import ./agent/[conversation, loop, sysinfo]
 import ./tools/registry
 import ./tools/executor
+import ./tools/mcp_manager
 import ./web/routes
 import ./web/openai
+
+proc startMcp(m: McpManager, configs: seq[McpServerConfig], reg: ToolRegistry) {.async.} =
+  await m.startAll(configs)
+  m.registerIntoRegistry(reg)
 
 when isMainModule:
   let root = getAppDir().parentDir().parentDir() # src/server -> project root
@@ -25,7 +30,12 @@ when isMainModule:
   let api = newApiClient(cfg.apiUrl, cfg.apiKey)
   let orchestrator = newOrchestrator(db)
   let toolRegistry = newToolRegistry(cfg.toolsDir)
-  let toolExecutor = newToolExecutor(db, toolRegistry)
+
+  ## Not awaited: a slow MCP server must not delay boot; its tools appear once it is ready.
+  let mcpM = newMcpManager()
+  asyncCheck startMcp(mcpM, loadMcpConfig(cfg.mcpServersFile), toolRegistry)
+
+  let toolExecutor = newToolExecutor(db, toolRegistry, mcpM)
 
   routes.state = AppState(cfg: cfg, db: db, api: api, orchestrator: orchestrator,
     staticDir: root / "web" / "static", chatSessions: initTable[int64, ChatSession](),

@@ -18,12 +18,14 @@ import ../db/database
 import ../../common/types
 import ./registry
 import ./runner_local
+import ./mcp_manager
 import ./schema
 
 type
   ToolExecutor* = ref object
     db: Database
     registry*: ToolRegistry
+    mcpManager*: McpManager
     runningProcesses: Table[int64, Process]
     killRequested: Table[int64, bool]
     sessionPermissions: Table[int64, Table[string, ToolPermission]] ## convId -> toolName -> override
@@ -37,8 +39,10 @@ type
     status*: string
     resultJson*: string
 
-proc newToolExecutor*(db: Database, registry: ToolRegistry): ToolExecutor =
+proc newToolExecutor*(db: Database, registry: ToolRegistry,
+                      mcpManager: McpManager = nil): ToolExecutor =
   ToolExecutor(db: db, registry: registry,
+    mcpManager: mcpManager,
     runningProcesses: initTable[int64, Process](),
     killRequested: initTable[int64, bool](),
     sessionPermissions: initTable[int64, Table[string, ToolPermission]]())
@@ -301,6 +305,33 @@ proc executeLocally(ex: ToolExecutor, convId, toolCallId: int64, manifest: ToolM
     return
   finishWithOutput(ex, toolCallId, manifest, output)
 
+proc executeMcp(ex: ToolExecutor, toolCallId: int64, manifest: ToolManifest, argsJson: string) {.async.} =
+  ex.db.setToolCallStatus(toolCallId, $tcsRunning)
+  if ex.mcpManager.isNil:
+    ex.db.setToolCallResult(toolCallId, $tcsFailed, failure("MCP manager not configured"))
+    return
+
+  var args: JsonNode
+  try: args = parseJson(argsJson)
+  except CatchableError: args = newJObject()
+
+  let fut = ex.mcpManager.callTool(manifest.entrypoint, args)
+  ## A kill only abandons the request; the server may still finish it.
+  while not fut.finished:
+    if ex.killRequested.getOrDefault(toolCallId, false):
+      ex.killRequested.del(toolCallId)
+      ex.db.setToolCallResult(toolCallId, $tcsKilled, failure("killed by user"))
+      return
+    await wakeAfter(50)
+  ex.killRequested.del(toolCallId)
+
+  if fut.failed:
+    ex.db.setToolCallResult(toolCallId, $tcsFailed, failure(fut.readError.msg))
+    return
+  let raw = fut.read
+  let ok = parseJson(raw){"ok"}.getBool(false)
+  ex.db.setToolCallResult(toolCallId, if ok: $tcsSucceeded else: $tcsFailed, raw)
+
 proc execute*(ex: ToolExecutor, convId, toolCallId: int64, toolName, argsJson: string) {.async.} =
   ## Runs an already-approved tool call and records the result. Re-validates
   ## input against the schema (defense in depth: args could have been
@@ -316,6 +347,10 @@ proc execute*(ex: ToolExecutor, convId, toolCallId: int64, toolName, argsJson: s
   let (_, inputErrors) = validateArgs(manifest, argsJson)
   if inputErrors.len > 0:
     ex.db.setToolCallResult(toolCallId, $tcsValidationFailed, failure(schemaErrorsMsg(inputErrors)))
+    return
+
+  if manifest.kind == tkMcp:
+    await ex.executeMcp(toolCallId, manifest, argsJson)
     return
 
   await ex.executeLocally(convId, toolCallId, manifest, argsJson)

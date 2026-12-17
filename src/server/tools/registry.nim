@@ -71,7 +71,12 @@ proc newToolRegistry*(dir: string): ToolRegistry =
   ToolRegistry(dir: dir, tools: scanToolsDir(dir))
 
 proc reload*(reg: ToolRegistry) =
-  reg.tools = scanToolsDir(reg.dir)
+  ## MCP tools have no manifest file, so carry them over.
+  var tools = scanToolsDir(reg.dir)
+  for t in reg.tools:
+    if t.kind == tkMcp:
+      tools.add(t)
+  reg.tools = tools
 
 proc manifestPath(reg: ToolRegistry, name: string): string =
   reg.dir / (name & ".tool.json")

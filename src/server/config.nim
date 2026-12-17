@@ -31,6 +31,7 @@ type
     dbPath*: string
     toolsDir*: string           ## directory of *.tool.json manifests
     promptFile*: string         ## system prompt template
+    mcpServersFile*: string     ## path to mcp_servers.json (optional)
 
 const
   defaultMaxTokens* = 8192
@@ -47,6 +48,7 @@ proc defaultConfig*(root: string): Config =
     dbPath: root / "data" / "cerisier.db",
     toolsDir: root / "tools",
     promptFile: root / "config" / "system_prompt.md",
+    mcpServersFile: root / "config" / "mcp_servers.json",
   )
 
 proc parseSimpleKv(path: string): Table[string, string] =
@@ -118,6 +120,7 @@ proc loadConfig*(root: string, configPath: string = ""): Config =
     of "db_path": result.dbPath = value
     of "tools_dir": result.toolsDir = value
     of "prompt_file": result.promptFile = value
+    of "mcp_servers_file": result.mcpServersFile = value
     else: discard
   result.apiUrl = result.apiUrl.strip(chars = {'/'}, leading = false)
   result.apiKey = readSecret(apiKeyEnv, apiKeyFile)

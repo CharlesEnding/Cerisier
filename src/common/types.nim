@@ -7,6 +7,7 @@ type
     tkNimBinary = "nim-binary"
     tkPython = "python"
     tkShell = "shell"
+    tkMcp = "mcp"
 
   ToolPermission* = enum
     ptAuto = "auto"     ## runs immediately, no chat interaction needed

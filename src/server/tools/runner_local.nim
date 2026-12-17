@@ -29,6 +29,7 @@ proc startLocal*(manifest: ToolManifest, argsJson: string, cwd: string = ""): Pr
     of tkNimBinary: (manifest.entrypoint, @[argsJson])
     of tkPython: ("python3", @[manifest.entrypoint, argsJson])
     of tkShell: ("/bin/sh", @["-c", manifest.entrypoint & " " & quoteShell(argsJson)])
+    of tkMcp: raise newException(ValueError, "tkMcp tools are dispatched via mcp_manager, not runner_local")
 
   ## `dir = cwd` makes the child run inside the conversation's working directory
   ## (when set), so a relative path in a tool argument resolves there by
