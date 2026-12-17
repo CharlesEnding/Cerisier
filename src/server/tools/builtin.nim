@@ -5,6 +5,7 @@
 ##   todo_write      the agent's visible checklist (widget above the chat input)
 ##   write_file      create a file the user can download
 ##   read_file       read an uploaded / generated file in pieces
+##   view_image      show an image file to the model's vision encoder
 ##   list_files      what files exist in this conversation
 ##   spawn_subagent  offload a task to a fresh context (executed by the agent
 ##                   loop in agent/subagent.nim; only its spec lives here)
@@ -65,6 +66,11 @@ proc builtinSpecs*(): seq[BuiltinSpec] =
       description: "Read a text file from this conversation (an upload or a file you wrote), identified by name. offset and length are in bytes; the result says whether more remains and the next offset.",
       inputSchema: """{"type":"object","required":["name"],"properties":{"name":{"type":"string"},"offset":{"type":"integer"},"length":{"type":"integer"}}}""",
       subAgentOk: true),
+    BuiltinSpec(
+      name: "view_image",
+      description: "Look at an image file from this conversation (png, jpeg, gif, webp, bmp), identified by name. The image is shown to you right after this call's result.",
+      inputSchema: """{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}""",
+      subAgentOk: false),
     BuiltinSpec(
       name: "list_files",
       description: "List the files in this conversation (uploads and generated files) with name, size and type.",
@@ -162,6 +168,20 @@ proc runReadFile(env: BuiltinEnv, args: JsonNode): BuiltinResult =
   except CatchableError as e:
     fail("could not read the file: " & e.msg)
 
+proc runViewImage(env: BuiltinEnv, args: JsonNode): BuiltinResult =
+  let name = sanitizeFileName(args["name"].getStr())
+  let rec = env.db.findFileByName(env.convId, name)
+  if rec.isNone:
+    return fail("no file named '" & name & "' in this conversation (call list_files to see what exists)")
+  let f = rec.get()
+  if not isVisionImage(f.mime):
+    return fail("'" & name & "' is not a supported image (" & f.mime & ")")
+  if f.size > maxImageBytes:
+    return fail("image is too large (limit " & humanSize(maxImageBytes.int64) & ")")
+  if not fileExists(convDir(env.dataDir, env.convId) / f.storedName):
+    return fail("the file is missing on the server")
+  succeed(%*{"name": f.name, "mime": f.mime, "size": f.size, "image_file_id": f.id})
+
 proc runListFiles(env: BuiltinEnv): BuiltinResult =
   var arr = newJArray()
   for f in env.db.listFilesForConversation(env.convId):
@@ -208,6 +228,7 @@ proc runBuiltin*(env: BuiltinEnv, name, argsJson: string): BuiltinResult =
   of todoToolName: runTodoWrite(env, args)
   of "write_file": runWriteFile(env, args)
   of "read_file": runReadFile(env, args)
+  of "view_image": runViewImage(env, args)
   of "list_files": runListFiles(env)
   of doneToolName: succeed(%*{"done": true, "reason": args["reason"].getStr("")})
   of subagentToolName: fail("spawn_subagent is handled by the agent loop")
