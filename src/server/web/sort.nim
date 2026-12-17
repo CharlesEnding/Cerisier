@@ -1,23 +1,20 @@
 ## Image sorter page and JSON endpoints. Jobs live in memory; file paths come
 ## from the job (set at scan time), never from request parameters.
 
-import std/[asyncdispatch, json, os, strutils, tables]
+import std/[asyncdispatch, json, os, strutils]
 import prologue
 import ./layout
 import ./routes
 import ../sorter/sorter
 import ../log
 
-var
-  jobs: Table[int, SortJob]
-  nextJobId: int
-
-proc findJob(id: string): SortJob {.gcsafe.} =
-  {.cast(gcsafe).}:
-    try: jobs.getOrDefault(parseInt(id), nil) except ValueError: nil
+proc toId(s: string): int =
+  try: parseInt(s) except ValueError: -1
 
 proc jsonErr(msg: string, code = Http400): Response =
   jsonResponse(%*{"success": false, "error": msg}, code)
+
+proc thumbDir(s: AppState): string = s.dataDir / "thumbs"
 
 proc sortPage*(ctx: Context) {.async, gcsafe.} =
   let s = getState()
@@ -29,7 +26,7 @@ proc sortPage*(ctx: Context) {.async, gcsafe.} =
   <button id="sort-scan" type="button">Load folder</button>
 </div>
 <div id="sort-controls2">
-  <textarea id="sort-labels" rows="3" cols="50" placeholder="Labels, comma or newline separated (e.g. cat, dog, landscape)"></textarea>
+  <textarea id="sort-labels" rows="6" cols="70" placeholder="One category per line as folder: description (e.g. cats: a close-up photo of a cat). A bare word like cat also works."></textarea>
   <div>
     <button id="sort-start" type="button" disabled>Start labeling</button>
     <button id="sort-cancel" type="button" disabled>Stop</button>
@@ -37,6 +34,7 @@ proc sortPage*(ctx: Context) {.async, gcsafe.} =
   </div>
 </div>
 <p id="sort-msg"></p>
+<p id="sort-thumbs"></p>
 <div id="sort-grid"></div>
 <script src="/static/sort.js"></script>"""
   resp htmlResponse(page("Image sorter", "/sort", body))
@@ -46,65 +44,63 @@ proc sortScan*(ctx: Context) {.async, gcsafe.} =
   if folder.startsWith("~"): folder = expandTilde(folder)
   if folder.len == 0 or not dirExists(folder):
     resp jsonErr("not a directory: " & folder); return
-  var job: SortJob
+  var items: seq[SortItem]
+  var absFolder = ""
   try:
-    job = SortJob(folder: absolutePath(folder), items: scanImages(folder))
+    absFolder = absolutePath(folder)
+    items = scanImages(folder)
   except CatchableError as e:
     resp jsonErr(e.msg); return
-  {.cast(gcsafe).}:
-    inc nextJobId
-    job.id = nextJobId
-    jobs[job.id] = job
-  var names = newJArray()
-  for it in job.items: names.add %it.name
-  logInfo("sorter", "scanned " & job.folder & ": " & $job.items.len & " images")
-  resp jsonResponse(%*{"success": true, "job": job.id, "folder": job.folder, "names": names})
+  let s = getState()
+  let id = newJob(absFolder, items)
+  startThumbs(id, thumbDir(s), s.cfg.toolsDir / "scripts" / "sorter_thumbs.py")
+  var names, thumbs = newJArray()
+  for it in items:
+    names.add %it.name
+    thumbs.add %it.thumb
+  logInfo("sorter", "scanned " & absFolder & ": " & $items.len & " images")
+  resp jsonResponse(%*{"success": true, "job": id, "folder": absFolder, "names": names, "thumbs": thumbs})
 
-proc sortImage*(ctx: Context) {.async, gcsafe.} =
-  let job = findJob(ctx.getPathParams("job"))
-  var idx = -1
-  try: idx = parseInt(ctx.getPathParams("idx")) except ValueError: discard
-  if job == nil or idx < 0 or idx >= job.items.len or not fileExists(job.items[idx].path):
+proc sortThumbs*(ctx: Context) {.async, gcsafe.} =
+  let r = thumbStates(toId(ctx.getPathParams("job")), thumbDir(getState()))
+  if not r.known: resp jsonErr("unknown job", Http404); return
+  resp jsonResponse(%*{"success": true, "states": r.states, "done": r.done, "error": r.error})
+
+proc sortThumb*(ctx: Context) {.async, gcsafe.} =
+  ## The key names the image's path, mtime and size, so it can be cached forever.
+  let key = ctx.getPathParams("key")
+  if key.len != 16 or not key.allCharsInSet(HexDigits):
     resp plainTextResponse("not found", Http404); return
-  let p = job.items[idx].path
-  await staticFileResponse(ctx, extractFilename(p), parentDir(p))
+  try:
+    resp initResponse(HttpVer11, Http200, [("Content-Type", "image/jpeg"),
+      ("Cache-Control", "max-age=31536000, immutable")], readFile(thumbDir(getState()) / (key & ".jpg")))
+  except CatchableError:
+    resp plainTextResponse("not found", Http404)
 
 proc sortStart*(ctx: Context) {.async, gcsafe.} =
   let s = getState()
   let req = parseJson(ctx.request.body)
-  let job = findJob($req{"job"}.getInt(-1))
-  if job == nil: resp jsonErr("unknown job", Http404); return
-  if job.running: resp jsonErr("already running", Http409); return
+  let id = req{"job"}.getInt(-1)
   if s.cfg.sorterUrl.len == 0: resp jsonErr("sorter_url is not configured"); return
   let labels = parseLabels(req{"labels"}.getStr(""))
   if labels.len < 2: resp jsonErr("enter at least two labels"); return
-  if labels != job.labels:
-    # Different labels invalidate earlier results (unmoved ones only).
-    for it in job.items.mitems:
-      if it.status in {isDone, isError}:
-        it.status = isPending; it.label = ""; it.error = ""
-  job.labels = labels
-  job.running = true
-  asyncCheck runJob(job, s.cfg.sorterUrl)
+  let err = prepareRun(id, labels)
+  if err.len > 0: resp jsonErr(err, Http409); return
+  asyncCheck runJob(id, s.cfg.sorterUrl)
   resp jsonResponse(%*{"success": true})
 
 proc sortCancel*(ctx: Context) {.async, gcsafe.} =
-  let job = findJob($parseJson(ctx.request.body){"job"}.getInt(-1))
-  if job != nil: job.cancelled = true
-  resp jsonResponse(%*{"success": job != nil})
+  cancelJob(parseJson(ctx.request.body){"job"}.getInt(-1))
+  resp jsonResponse(%*{"success": true})
 
 proc sortStatus*(ctx: Context) {.async, gcsafe.} =
-  let job = findJob(ctx.getPathParams("job"))
-  if job == nil: resp jsonErr("unknown job", Http404); return
-  var items = newJArray()
-  for it in job.items:
-    items.add %*{"status": $it.status, "label": it.label, "score": it.score, "error": it.error}
-  resp jsonResponse(%*{"success": true, "running": job.running, "fatal": job.fatal, "items": items})
+  let st = jobStatus(toId(ctx.getPathParams("job")))
+  if st == nil: resp jsonErr("unknown job", Http404); return
+  st["success"] = %true
+  resp jsonResponse(st)
 
 proc sortApply*(ctx: Context) {.async, gcsafe.} =
-  let job = findJob($parseJson(ctx.request.body){"job"}.getInt(-1))
-  if job == nil: resp jsonErr("unknown job", Http404); return
-  if job.running: resp jsonErr("wait for labeling to finish or stop it first", Http409); return
-  let r = applyMoves(job)
+  let r = applyMoves(parseJson(ctx.request.body){"job"}.getInt(-1))
+  if not r.ok: resp jsonErr("unknown job", Http409); return
   logInfo("sorter", "moved " & $r.moved & ", failed " & $r.failed)
   resp jsonResponse(%*{"success": true, "moved": r.moved, "failed": r.failed})

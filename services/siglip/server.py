@@ -3,7 +3,7 @@
 One-time setup:  pip install torch transformers pillow
 Run:             python server.py [--host 0.0.0.0] [--port 8100] [--model google/siglip2-so400m-patch14-384]
 
-POST /classify  {"labels": [...], "image": "<base64 file bytes>"}
+POST /classify  {"labels": [...captions, used as-is...], "image": "<base64 file bytes>"}
   -> 200 {"scores": [...]}            sigmoid probability per label, same order
   -> 422 {"error": "..."}             this image could not be decoded/processed
 GET  /health    -> 200 {"ok": true, "model": ...}
@@ -32,8 +32,8 @@ def text_features(labels):
     if key not in text_cache:
         if len(text_cache) > 32:
             text_cache.clear()
-        # SigLIP2 was trained on lowercase text padded to max_length.
-        prompts = [f"this is a photo of {l.lower()}." for l in labels]
+        # Labels arrive as full captions from the client; SigLIP2 expects lowercase text padded to max_length.
+        prompts = [l.lower() for l in labels]
         inputs = processor(text=prompts, padding="max_length", max_length=64,
                            return_tensors="pt").to("cuda")
         f = model.get_text_features(**inputs)
