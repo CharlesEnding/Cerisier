@@ -70,7 +70,7 @@ proc builtinSpecs*(): seq[BuiltinSpec] =
       name: "view_image",
       description: "Look at an image (png, jpeg, gif, webp, bmp) with your vision. Give EITHER name (a file in this conversation) OR path (an absolute path of an image file on the local machine; no copying or write_file needed). The image is shown to you right after this call's result.",
       inputSchema: """{"type":"object","properties":{"name":{"type":"string"},"path":{"type":"string"}}}""",
-      subAgentOk: false),
+      subAgentOk: true),
     BuiltinSpec(
       name: "list_files",
       description: "List the files in this conversation (uploads and generated files) with name, size and type.",
@@ -194,6 +194,30 @@ proc runViewImage(env: BuiltinEnv, args: JsonNode): BuiltinResult =
   if not fileExists(convDir(env.dataDir, env.convId) / f.storedName):
     return fail("the file is missing on the server")
   succeed(%*{"name": f.name, "mime": f.mime, "size": f.size, "image_file_id": f.id})
+
+proc viewedImage*(db: Database, dataDir, toolResult: string, visionOk: bool): string =
+  ## data: URI for a successful view_image result, or "" (not one / cannot be shown).
+  if not visionOk or "image_" notin toolResult:
+    return ""
+  try:
+    let data = parseJson(toolResult){"data"}
+    let localPath = data{"image_path"}.getStr()
+    if localPath.len > 0:
+      if not fileExists(localPath):
+        return ""
+      return "data:" & data{"mime"}.getStr() & ";base64," & encode(readFile(localPath))
+    let id = data{"image_file_id"}.getBiggestInt(0)
+    if id == 0:
+      return ""
+    let f = db.getFile(id)
+    if f.isNone:
+      return ""
+    let path = convDir(dataDir, f.get().conversationId) / f.get().storedName
+    if not fileExists(path):
+      return ""
+    "data:" & f.get().mime & ";base64," & encode(readFile(path))
+  except CatchableError:
+    ""
 
 proc runListFiles(env: BuiltinEnv): BuiltinResult =
   var arr = newJArray()

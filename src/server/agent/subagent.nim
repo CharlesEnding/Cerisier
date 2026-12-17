@@ -75,6 +75,10 @@ proc runSubAgent*(env: SubAgentEnv, task, context: string, allow: seq[string],
       if row[0] == rootId or row[1] == $rootId:
         if row[2] in ["user", "assistant", "tool"]:
           history.add(chatMsg(row[2], row[3]))
+          if row[2] == "tool":
+            let img = viewedImage(db, env.dataDir, row[3], env.model.images)
+            if img.len > 0:
+              history.add(chatMsg("user", "[Image requested by view_image]", @[img]))
     if not found:
       res.error = "no sub-agent with id " & $continueId & " in this conversation"
       return res
@@ -163,6 +167,9 @@ proc runSubAgent*(env: SubAgentEnv, task, context: string, allow: seq[string],
         discard db.addMessage(env.convId, some(rootId), "tool", resultJson)
         discard db.addTurn(sess.id, "tool", resultJson)
         history.add(chatMsg("tool", resultJson))
+        let img = viewedImage(db, env.dataDir, resultJson, env.model.images)
+        if img.len > 0:
+          history.add(chatMsg("user", "[Image requested by view_image]", @[img]))
   except CatchableError as e:
     res.ok = false
     res.error = e.msg

@@ -2,7 +2,7 @@
 ## back, repeat until it answers without a tool call. Transport-agnostic: the
 ## web UI and the HTTP API both drive it through `AgentHooks`.
 
-import std/[json, options, asyncdispatch, os, base64, strutils]
+import std/[json, options, asyncdispatch]
 import ../db/database
 import ../api/client
 import ../api/session
@@ -41,30 +41,6 @@ proc dropLeadingStamps(text: string): string =
     while i < text.len and text[i] == ' ':
       inc i
   text[i .. ^1]
-proc viewedImage(env: LoopEnv, toolResult: string, visionOk: bool): string =
-  ## data: URI for a successful view_image result, or "" (not one / cannot be shown).
-  if not visionOk or "image_" notin toolResult:
-    return ""
-  try:
-    let data = parseJson(toolResult){"data"}
-    let localPath = data{"image_path"}.getStr()
-    if localPath.len > 0:
-      if not fileExists(localPath):
-        return ""
-      return "data:" & data{"mime"}.getStr() & ";base64," & encode(readFile(localPath))
-    let id = data{"image_file_id"}.getBiggestInt(0)
-    if id == 0:
-      return ""
-    let f = env.db.getFile(id)
-    if f.isNone:
-      return ""
-    let path = convDir(env.dataDir, f.get().conversationId) / f.get().storedName
-    if not fileExists(path):
-      return ""
-    "data:" & f.get().mime & ";base64," & encode(readFile(path))
-  except CatchableError:
-    ""
-
 proc buildHistory*(env: LoopEnv, convId: int64, visionOk: bool): seq[ChatMsg] =
   ## The main model's context: system prompt (tools, formatting, todo + file
   ## snapshot) plus the *top-level* messages. Messages that belong to a
@@ -98,7 +74,7 @@ proc buildHistory*(env: LoopEnv, convId: int64, visionOk: bool): seq[ChatMsg] =
       continue
     if role == "tool":
       result.add(chatMsg(role, msgContent))
-      let img = viewedImage(env, msgContent, visionOk)
+      let img = viewedImage(env.db, env.dataDir, msgContent, visionOk)
       if img.len > 0:
         result.add(chatMsg("user", "[Image requested by view_image]", @[img]))
       continue
