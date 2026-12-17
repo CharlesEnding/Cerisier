@@ -125,15 +125,21 @@ proc safeMove*(src, destDir: string): string =
 
 proc isTransport(code: HttpCode): bool = code.int >= 500
 
-proc classifyOne(url: string, labels: seq[string], path: string): Future[tuple[scores: seq[float], err: string, transport: bool]] {.async.} =
+type ClassifyResult = tuple[scores: seq[float], err: string, transport: bool]
+
+proc failed(err: string, transport = false): ClassifyResult =
+  ## Built at run time: this nim-#devel segfaults when an async proc returns an all-constant tuple.
+  (@[], err, transport)
+
+proc classifyOne(url: string, labels: seq[string], path: string): Future[ClassifyResult] {.async.} =
   ## `transport` marks failures that say nothing about the image itself.
   var data: string
   try:
     if getFileSize(path) > maxImageBytes:
-      return (@[], "file too large", false)
+      return failed("file too large")
     data = readFile(path)
   except CatchableError as e:
-    return (@[], "cannot read file: " & e.msg, false)
+    return failed("cannot read file: " & e.msg)
   let client = newAsyncHttpClient()
   defer: client.close()
   client.headers = newHttpHeaders({"Content-Type": "application/json"})
@@ -146,12 +152,12 @@ proc classifyOne(url: string, labels: seq[string], path: string): Future[tuple[s
       var scores: seq[float]
       for s in node{"scores"}: scores.add s.getFloat()
       if scores.len != labels.len:
-        return (@[], "classifier returned a malformed reply", true)
+        return failed("classifier returned a malformed reply", transport = true)
       return (scores, "", false)
     let msg = node{"error"}.getStr(text)
-    return (@[], $resp.code & ": " & msg, isTransport(resp.code))
+    return failed($resp.code & ": " & msg, isTransport(resp.code))
   except CatchableError as e:
-    return (@[], "classifier unreachable: " & e.msg, true)
+    return failed("classifier unreachable: " & e.msg, transport = true)
 
 # The server handles requests on several threads and --mm:arc refcounts are
 # not atomic, so jobs are only ever touched by id under this lock and a
