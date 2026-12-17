@@ -6,8 +6,7 @@ Runs on the compute server (needs a CUDA GPU). Used by the Image sorter page via
 
 ```sh
 cd ~/Cerisier/services/siglip        # adjust to where this folder lives
-python3 -m venv venv
-venv/bin/pip install torch transformers pillow
+pip install --user torch transformers pillow   # skip what's already installed; add --break-system-packages if pip refuses
 mkdir -p ~/.config/systemd/user
 cp cerisier-siglip.service ~/.config/systemd/user/   # edit paths inside if not in ~/Cerisier
 systemctl --user daemon-reload
