@@ -18,6 +18,7 @@
 import std/[json, options, strutils, os, base64]
 import ../db/database
 import ../files/files
+import ../api/session
 import ./schema
 
 type
@@ -196,7 +197,7 @@ proc runViewImage(env: BuiltinEnv, args: JsonNode): BuiltinResult =
   succeed(%*{"name": f.name, "mime": f.mime, "size": f.size, "image_file_id": f.id})
 
 proc viewedImage*(db: Database, dataDir, toolResult: string, visionOk: bool): string =
-  ## data: URI for a successful view_image result, or "" (not one / cannot be shown).
+  ## lazy image ref (see imageRef) for a successful view_image result, or "" (not one / cannot be shown).
   if not visionOk or "image_" notin toolResult:
     return ""
   try:
@@ -205,7 +206,7 @@ proc viewedImage*(db: Database, dataDir, toolResult: string, visionOk: bool): st
     if localPath.len > 0:
       if not fileExists(localPath):
         return ""
-      return "data:" & data{"mime"}.getStr() & ";base64," & encode(readFile(localPath))
+      return imageRef(data{"mime"}.getStr(), localPath)
     let id = data{"image_file_id"}.getBiggestInt(0)
     if id == 0:
       return ""
@@ -215,7 +216,7 @@ proc viewedImage*(db: Database, dataDir, toolResult: string, visionOk: bool): st
     let path = convDir(dataDir, f.get().conversationId) / f.get().storedName
     if not fileExists(path):
       return ""
-    "data:" & f.get().mime & ";base64," & encode(readFile(path))
+    imageRef(f.get().mime, path)
   except CatchableError:
     ""
 

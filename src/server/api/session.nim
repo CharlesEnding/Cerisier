@@ -2,7 +2,7 @@
 ## model. Tracks token usage and decides when the context is close to full,
 ## triggering a pluggable "context strategy" (v1: summarize-and-continue).
 
-import std/[json, options, asyncdispatch]
+import std/[json, options, asyncdispatch, base64, os, strutils]
 import ./client
 import ../config
 import ../db/database
@@ -61,6 +61,21 @@ type
 proc chatMsg*(role, content: string, images: seq[string] = @[]): ChatMsg =
   ChatMsg(role: role, content: content, images: images)
 
+const imageRefPrefix = "imgref:"
+
+proc imageRef*(mime, path: string): string =
+  ## Cheap reference kept in history; the file is only read and encoded while a request is built.
+  imageRefPrefix & mime & "|" & path
+
+proc resolveImage(img: string): string =
+  if not img.startsWith(imageRefPrefix):
+    return img
+  let spec = img[imageRefPrefix.len .. ^1]
+  let sep = spec.find('|')
+  if sep < 0 or not fileExists(spec[sep + 1 .. ^1]):
+    return ""
+  "data:" & spec[0 ..< sep] & ";base64," & encode(readFile(spec[sep + 1 .. ^1]))
+
 proc toChatMsgs*(messages: seq[(string, string)]): seq[ChatMsg] =
   result = @[]
   for (role, content) in messages:
@@ -76,7 +91,9 @@ proc buildChatRequest(entry: ModelEntry, effort: string, messages: seq[ChatMsg],
       var parts = newJArray()
       parts.add(%*{"type": "text", "text": m.content})
       for img in m.images:
-        parts.add(%*{"type": "image_url", "image_url": {"url": img}})
+        let url = resolveImage(img)
+        if url.len > 0:
+          parts.add(%*{"type": "image_url", "image_url": {"url": url}})
       msg = %*{"role": m.role, "content": parts}
     if m.reasoning.len > 0:
       msg["reasoning_content"] = %m.reasoning

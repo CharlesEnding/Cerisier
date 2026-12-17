@@ -13,12 +13,13 @@
 
 import std/[os, strutils, options, oids, base64, unicode, mimetypes, json]
 import ../db/database
+import ../api/session
 
 const
   maxUploadBytes* = 64 * 1024 * 1024
   maxInlineTextBytes* = 12_000    ## attachments up to this size are pasted into the prompt
   maxInlineTotalBytes* = 32_000   ## ...up to this much per message
-  maxImageBytes* = 8 * 1024 * 1024
+  maxImageBytes* = 24 * 1024 * 1024
   defaultReadBytes* = 16_000
   maxReadBytes* = 64_000
 
@@ -153,7 +154,7 @@ proc writeGeneratedFile*(db: Database, dataDir: string, conversationId: int64,
 
 proc describeAttachments*(db: Database, dataDir: string, messageId: int64,
                           visionOk: bool): tuple[note: string, images: seq[string]] =
-  ## Text appended to a user message that has attachments, plus data: URIs for
+  ## Text appended to a user message that has attachments, plus lazy image refs for
   ## images (only when the current model can actually see images).
   result.note = ""
   result.images = @[]
@@ -171,7 +172,7 @@ proc describeAttachments*(db: Database, dataDir: string, messageId: int64,
       continue
     if isVisionImage(f.mime):
       if visionOk and f.size <= maxImageBytes:
-        result.images.add("data:" & f.mime & ";base64," & encode(readFile(path)))
+        result.images.add(imageRef(f.mime, path))
         listing.add(head & " — attached as an image\n")
       else:
         listing.add(head & " — image; not shown (the current model cannot view images, or it is too large)\n")
