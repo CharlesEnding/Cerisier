@@ -26,7 +26,7 @@ proc sortPage*(ctx: Context) {.async, gcsafe.} =
   <button id="sort-scan" type="button">Load folder</button>
 </div>
 <div id="sort-controls2">
-  <textarea id="sort-labels" rows="6" cols="70" placeholder="One category per line as folder: description (e.g. cats: a close-up photo of a cat). A bare word like cat also works."></textarea>
+  <textarea id="sort-labels" rows="6" cols="70" placeholder="One category per line as folder: description (e.g. cats: a close-up photo of a cat). Repeat a folder on several lines to give it several descriptions. A bare word like cat also works."></textarea>
   <div>
     <button id="sort-start" type="button" disabled>Start labeling</button>
     <button id="sort-cancel" type="button" disabled>Stop</button>
@@ -83,7 +83,7 @@ proc sortStart*(ctx: Context) {.async, gcsafe.} =
   let id = req{"job"}.getInt(-1)
   if s.cfg.sorterUrl.len == 0: resp jsonErr("sorter_url is not configured"); return
   let labels = parseLabels(req{"labels"}.getStr(""))
-  if labels.len < 2: resp jsonErr("enter at least two labels"); return
+  if folderCount(labels) < 2: resp jsonErr("enter labels for at least two folders"); return
   let err = prepareRun(id, labels)
   if err.len > 0: resp jsonErr(err, Http409); return
   asyncCheck runJob(id, s.cfg.sorterUrl)

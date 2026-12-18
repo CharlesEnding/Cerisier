@@ -65,7 +65,7 @@ proc scanImages*(folder: string): seq[SortItem] =
 proc parseLabels*(text: string): seq[Label] =
   ## "folder: description" per line; a bare word is both folder and a short caption.
   ## Descriptions may contain commas, so commas only separate bare words.
-  var seen: seq[string]
+  ## A folder may repeat with other descriptions; the best-scoring one decides.
   let parts = if ':' in text: text.split('\n') else: text.replace('\n', ',').split(',')
   for part in parts:
     let p = part.strip()
@@ -78,9 +78,20 @@ proc parseLabels*(text: string): seq[Label] =
       let desc = p[colon + 1 .. ^1].strip()
       if desc.len > 0: caption = desc
       elif folder.len > 0: caption = "this is a photo of " & folder.toLowerAscii & "."
-    if folder.len > 0 and folder.toLowerAscii notin seen:
-      seen.add folder.toLowerAscii
-      result.add Label(folder: folder, caption: caption)
+    if folder.len == 0: continue
+    var dup = false
+    for l in result:
+      if cmpIgnoreCase(l.folder, folder) != 0: continue
+      folder = l.folder   # first spelling wins, so results show one name
+      if cmpIgnoreCase(l.caption, caption) == 0: dup = true
+    if not dup: result.add Label(folder: folder, caption: caption)
+
+proc folderCount*(labels: seq[Label]): int =
+  ## Exact comparison is enough: parseLabels gives a repeated folder one spelling.
+  var seen: seq[string]
+  for l in labels:
+    if l.folder notin seen: seen.add l.folder
+  seen.len
 
 proc folderNameFor*(label: string): string =
   for c in label:
