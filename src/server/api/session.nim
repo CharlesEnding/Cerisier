@@ -24,6 +24,7 @@ type
     model*: string
     ctxSize*: int
     effort*: string ## per-chat reasoning effort; "" falls back to the model entry's
+    toolDefs*: JsonNode ## OpenAI `tools` array sent when the model has native tool calls; nil = none
     promptTokens*: int
     completionTokens*: int
     status*: SessionStatus
@@ -50,6 +51,9 @@ proc recordUsage*(session: ChatSession, promptTokens, completionTokens: int) =
   session.db.updateSessionTokens(session.id, promptTokens, completionTokens)
 
 type
+  NativeToolCall* = object
+    id*, name*, argsJson*: string
+
   ChatMsg* = object
     ## One chat-completions message. `images` holds `data:` URIs; when present
     ## the message is sent as OpenAI-style content parts (text + image_url).
@@ -57,6 +61,9 @@ type
     content*: string
     images*: seq[string]
     reasoning*: string ## sent as `reasoning_content` on assistant messages
+    toolCalls*: seq[NativeToolCall] ## assistant messages: calls to send as `tool_calls`
+    toolName*: string   ## tool messages: name of the tool that produced the result
+    toolCallId*: string
 
 proc chatMsg*(role, content: string, images: seq[string] = @[]): ChatMsg =
   ChatMsg(role: role, content: content, images: images)
@@ -67,6 +74,14 @@ proc imageRef*(mime, path: string): string =
   ## Cheap reference kept in history; the file is only read and encoded while a request is built.
   imageRefPrefix & mime & "|" & path
 
+proc sniffImageMime*(data: string): string =
+  ## Real format from magic bytes; empty when the backend's decoder can't load it.
+  if data.startsWith("\x89PNG\r\n\x1a\n"): "image/png"
+  elif data.startsWith("\xFF\xD8\xFF"): "image/jpeg"
+  elif data.startsWith("GIF8"): "image/gif"
+  elif data.startsWith("BM"): "image/bmp"
+  else: ""
+
 proc resolveImage(img: string): string =
   if not img.startsWith(imageRefPrefix):
     return img
@@ -74,14 +89,19 @@ proc resolveImage(img: string): string =
   let sep = spec.find('|')
   if sep < 0 or not fileExists(spec[sep + 1 .. ^1]):
     return ""
-  "data:" & spec[0 ..< sep] & ";base64," & encode(readFile(spec[sep + 1 .. ^1]))
+  let raw = readFile(spec[sep + 1 .. ^1])
+  let mime = sniffImageMime(raw)
+  if mime.len == 0: # e.g. AVIF/WebP mislabelled as JPEG; llama-server rejects the whole request
+    return ""
+  "data:" & mime & ";base64," & encode(raw)
 
 proc toChatMsgs*(messages: seq[(string, string)]): seq[ChatMsg] =
   result = @[]
   for (role, content) in messages:
     result.add(chatMsg(role, content))
 
-proc buildChatRequest(entry: ModelEntry, effort: string, messages: seq[ChatMsg], stream: bool): JsonNode =
+proc buildChatRequest(entry: ModelEntry, effort: string, messages: seq[ChatMsg], stream: bool,
+                      toolDefs: JsonNode = nil): JsonNode =
   var msgs = newJArray()
   for m in messages:
     var msg: JsonNode
@@ -97,6 +117,14 @@ proc buildChatRequest(entry: ModelEntry, effort: string, messages: seq[ChatMsg],
       msg = %*{"role": m.role, "content": parts}
     if m.reasoning.len > 0:
       msg["reasoning_content"] = %m.reasoning
+    if m.toolCalls.len > 0:
+      var calls = newJArray()
+      for c in m.toolCalls:
+        calls.add(%*{"id": c.id, "type": "function", "function": {"name": c.name, "arguments": c.argsJson}})
+      msg["tool_calls"] = calls
+    if m.role == "tool" and m.toolName.len > 0:
+      msg["name"] = %m.toolName
+      msg["tool_call_id"] = %m.toolCallId
     msgs.add(msg)
   result = %*{"model": entry.name, "messages": msgs, "stream": stream}
   if stream:
@@ -106,6 +134,8 @@ proc buildChatRequest(entry: ModelEntry, effort: string, messages: seq[ChatMsg],
   let level = if effort.len > 0: effort else: entry.reasoningEffort
   if level.len > 0:
     result["reasoning_effort"] = %level
+  if toolDefs != nil and toolDefs.len > 0:
+    result["tools"] = toolDefs
 
 proc sendTurn*(session: ChatSession, messages: seq[ChatMsg]): Future[string] {.async.} =
   ## Sends a full-history chat turn to the backend and returns the assistant
@@ -145,7 +175,7 @@ proc sendTurnStreaming*(session: ChatSession, messages: seq[ChatMsg],
   ## was accumulated so far (full or partial, if cancelled) is recorded as
   ## the turn and returned. On transport failure `result.error` is set
   ## instead of raising, so callers can report it to the user.
-  let body = buildChatRequest(session.entry, session.effort, messages, stream = true)
+  let body = buildChatRequest(session.entry, session.effort, messages, stream = true, session.toolDefs)
   var resp: JsonNode
   try:
     resp = await session.api.postJsonStream("/chat/completions", body, onToken, onReasoning, isCancelled)
@@ -157,6 +187,13 @@ proc sendTurnStreaming*(session: ChatSession, messages: seq[ChatMsg],
     session.recordUsage(usage{"prompt_tokens"}.getInt(session.promptTokens),
                           usage{"completion_tokens"}.getInt(session.completionTokens))
   result.content = resp{"content"}.getStr("")
+  # Native calls go back into the text as the `<tool_call>` tags the loop already parses and stores.
+  let nativeCalls = resp{"tool_calls"}
+  if nativeCalls != nil:
+    for c in nativeCalls:
+      let args = c{"arguments"}.getStr("")
+      result.content.add("\n<tool_call>\n{\"name\": " & $(%c{"name"}.getStr("")) &
+                         ", \"arguments\": " & (if args.len > 0: args else: "{}") & "}\n</tool_call>")
   result.reasoning = resp{"reasoning"}.getStr("")
   result.error = resp{"error"}.getStr("")
   if result.content.len > 0:

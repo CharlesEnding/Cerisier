@@ -41,13 +41,13 @@ proc dropLeadingStamps(text: string): string =
     while i < text.len and text[i] == ' ':
       inc i
   text[i .. ^1]
-proc buildHistory*(env: LoopEnv, convId: int64, visionOk: bool): seq[ChatMsg] =
+proc buildHistory*(env: LoopEnv, convId: int64, visionOk: bool, nativeTools = false): seq[ChatMsg] =
   ## The main model's context: system prompt (tools, formatting, todo + file
   ## snapshot) plus the *top-level* messages. Messages that belong to a
   ## sub-agent (they have a parent) are deliberately left out — keeping them
   ## out of this context is the whole point of sub-agents.
   result = @[]
-  let sys = buildSystemPrompt(env.db, env.registry, convId, env.promptFile)
+  let sys = buildSystemPrompt(env.db, env.registry, convId, env.promptFile, nativeTools = nativeTools)
   if sys.len > 0:
     result.add(chatMsg("system", sys))
   var rows: seq[(int64, string, string, string, string)] = @[]
@@ -146,7 +146,10 @@ proc runAgentTurn*(env: LoopEnv, convId: int64, sess: ChatSession,
   ## `reasoning_token`, `tool_call_result`, ... through `hooks.emit`. The
   ## returned reply carries the visible final text (tool-call tags stripped).
   while true:
-    let history = buildHistory(env, convId, sess.entry.images)
+    var history = buildHistory(env, convId, sess.entry.images, sess.entry.tools)
+    if sess.entry.tools:
+      history = nativizeHistory(history, env.registry)
+      sess.toolDefs = nativeToolDefs(env.registry)
     result.history = history
     logInfo("api", "sendTurn model=" & sess.model & " messages=" & $history.len &
             " effort=" & (if sess.effort.len > 0: sess.effort else: sess.entry.reasoningEffort & " (model default)"))

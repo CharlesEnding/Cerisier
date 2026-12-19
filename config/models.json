@@ -5,7 +5,7 @@
     "max_tokens": 204800,
     "max_output_tokens": 32768,
     "max_completion_tokens": 32768,
-    "reasoning_effort": "low",
+    "reasoning_effort": "xhigh",
     "capabilities": {
       "tools": true,
       "images": true,

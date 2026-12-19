@@ -212,6 +212,7 @@ proc postJsonStream*(rc: ApiClient, path: string, body: JsonNode,
   var lastUsage: JsonNode = nil
   var streamError = ""
   var chunkCount = 0
+  var toolCalls: seq[(string, string)] = @[] ## (name, arguments) by delta index
   let onData = proc(data: string): Future[void] {.async, gcsafe.} =
     let node = parseJson(data)
     let errNode = node{"error"}
@@ -230,6 +231,14 @@ proc postJsonStream*(rc: ApiClient, path: string, body: JsonNode,
           fullText.add(piece)
           inc chunkCount
           await onToken(piece)
+        let tcDeltas = delta{"tool_calls"}
+        if tcDeltas != nil and tcDeltas.kind == JArray:
+          for tc in tcDeltas:
+            let idx = tc{"index"}.getInt(0)
+            while toolCalls.len <= idx:
+              toolCalls.add(("", ""))
+            toolCalls[idx][0].add(tc{"function"}{"name"}.getStr(""))
+            toolCalls[idx][1].add(tc{"function"}{"arguments"}.getStr(""))
         # Reasoning models emit thinking text under `reasoning_content`
         # (some servers use `reasoning`).
         var reasoningPiece = delta{"reasoning_content"}.getStr("")
@@ -245,6 +254,11 @@ proc postJsonStream*(rc: ApiClient, path: string, body: JsonNode,
   await rc.streamSse(path, body, onData, stop)
   logInfo("api", &"stream done: {chunkCount} chunk(s), {fullText.len} char(s) total")
   result = %*{"content": fullText, "reasoning": fullReasoning}
+  if toolCalls.len > 0:
+    var arr = newJArray()
+    for (name, args) in toolCalls:
+      arr.add(%*{"name": name, "arguments": args})
+    result["tool_calls"] = arr
   if streamError.len > 0:
     result["error"] = %streamError
   if lastUsage != nil:

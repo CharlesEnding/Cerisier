@@ -59,7 +59,8 @@ proc runSubAgent*(env: SubAgentEnv, task, context: string, allow: seq[string],
   if continueId == 0 and context.strip().len > 0:
     fullTask.add("\n\nContext:\n" & context.strip())
 
-  let systemPrompt = buildSystemPrompt(db, env.registry, env.convId, env.promptFile, forSubAgent = true, allow = allow) &
+  let systemPrompt = buildSystemPrompt(db, env.registry, env.convId, env.promptFile, forSubAgent = true, allow = allow,
+                                       nativeTools = env.model.tools) &
     "\n\n" & subAgentInstructions
   var history: seq[ChatMsg] = @[chatMsg("system", systemPrompt)]
   var res = SubAgentResult(ok: false, report: "", error: "", rounds: 0)
@@ -109,7 +110,10 @@ proc runSubAgent*(env: SubAgentEnv, task, context: string, allow: seq[string],
         result = newFuture[void]("subAgentReasoning")
         result.complete()
 
-      let reply = await sess.sendTurnStreaming(history, onToken, onReasoning, isCancelled)
+      if env.model.tools:
+        sess.toolDefs = nativeToolDefs(env.registry, forSubAgent = true, allow = allow)
+      let reply = await sess.sendTurnStreaming(if env.model.tools: nativizeHistory(history, env.registry) else: history,
+                                               onToken, onReasoning, isCancelled)
       inc round
       res.rounds = round
 

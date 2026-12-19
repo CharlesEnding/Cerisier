@@ -6,6 +6,7 @@
 import std/[json, options, strutils]
 import ./registry
 import ./builtin
+import ../api/session
 
 type
   ParsedToolCall* = object
@@ -160,3 +161,28 @@ proc stripToolCalls*(text: string): string =
     result.add(text[pos ..< openIdx])
     pos = closeIdx + closeTag.len
   result = result.strip()
+
+proc nativizeHistory*(msgs: seq[ChatMsg], reg: ToolRegistry = nil): seq[ChatMsg] =
+  ## For native tool calling: assistant `<tool_call>` tags become `tool_calls`, and the
+  ## tool messages that answer them (one per call, in order) get the matching name and id.
+  result = @[]
+  var pending: seq[NativeToolCall] = @[]
+  var counter = 0
+  for m in msgs:
+    var msg = m
+    if m.role == "assistant":
+      let calls = parseToolCalls(m.content, reg)
+      if calls.len > 0:
+        msg.content = stripToolCalls(m.content)
+        pending = @[]
+        for c in calls:
+          inc counter
+          let nc = NativeToolCall(id: "call_" & $counter, name: if c.malformed: "invalid_call" else: c.name,
+                                  argsJson: if c.malformed: "{}" else: c.argsJson)
+          msg.toolCalls.add(nc)
+          pending.add(nc)
+    elif m.role == "tool" and pending.len > 0:
+      msg.toolName = pending[0].name
+      msg.toolCallId = pending[0].id
+      pending.delete(0)
+    result.add(msg)
