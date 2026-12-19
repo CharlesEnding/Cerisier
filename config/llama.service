@@ -1,0 +1,20 @@
+[Unit]
+Description=llama.cpp router (Muse Glimmer 1.5 + Qwen presets)
+# Conflicts= is symmetric: starting this unit stops Edge0, and starting Edge0 stops this one.
+# After= makes systemd wait until Edge0 has fully stopped (VRAM freed) before loading.
+After=network-online.target edge0.service
+Conflicts=edge0.service
+
+[Service]
+WorkingDirectory=%h/llama.cpp
+# --models-max 1: loading a model unloads the previous one (single 24 GB GPU).
+ExecStart=%h/llama.cpp/build/bin/llama-server \
+  --models-preset %h/.config/llama/models-preset.ini \
+  --models-max 1 \
+  --host 0.0.0.0 --port 8080
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

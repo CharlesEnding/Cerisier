@@ -1,8 +1,8 @@
 [
   {
-    "name": "edge0_145b",
-    "display_name": "Edge0 145B",
-    "max_tokens": 262144,
+    "name": "muse-glimmer-1.5",
+    "display_name": "Muse Glimmer 1.5 30B",
+    "max_tokens": 204800,
     "max_output_tokens": 32768,
     "max_completion_tokens": 32768,
     "reasoning_effort": "low",
