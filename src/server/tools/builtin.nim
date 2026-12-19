@@ -7,6 +7,7 @@
 ##   read_file       read an uploaded / generated file in pieces
 ##   view_image      show an image file to the model's vision encoder
 ##   list_files      what files exist in this conversation
+##   mcp_servers     status and tools of the configured MCP servers
 ##   spawn_subagent  offload a task to a fresh context (executed by the agent
 ##                   loop in agent/subagent.nim; only its spec lives here)
 ##
@@ -20,6 +21,7 @@ import ../db/database
 import ../files/files
 import ../api/session
 import ./schema
+import ./mcp_manager
 
 type
   BuiltinSpec* = object
@@ -75,6 +77,11 @@ proc builtinSpecs*(): seq[BuiltinSpec] =
     BuiltinSpec(
       name: "list_files",
       description: "List the files in this conversation (uploads and generated files) with name, size and type.",
+      inputSchema: """{"type":"object","properties":{}}""",
+      subAgentOk: true),
+    BuiltinSpec(
+      name: "mcp_servers",
+      description: "List the configured MCP servers (e.g. Blender, FreeCAD) with their status (ready, starting, failed with the error, disabled) and the tools each exposes. MCP tools are named mcp_<server>_<tool>, are called like any other tool, and ask the user for approval. Call this first when a task involves an external application or MCP, instead of searching files. Config lives in config/mcp_servers.json.",
       inputSchema: """{"type":"object","properties":{}}""",
       subAgentOk: true),
     BuiltinSpec(
@@ -268,6 +275,9 @@ proc runBuiltin*(env: BuiltinEnv, name, argsJson: string): BuiltinResult =
   of "read_file": runReadFile(env, args)
   of "view_image": runViewImage(env, args)
   of "list_files": runListFiles(env)
+  of "mcp_servers":
+    {.cast(gcsafe).}:
+      succeed(%*{"servers": activeMcp.statusJson()})
   of doneToolName: succeed(%*{"done": true, "reason": args["reason"].getStr("")})
   of subagentToolName: fail("spawn_subagent is handled by the agent loop")
   else: fail("unknown built-in tool: " & name)

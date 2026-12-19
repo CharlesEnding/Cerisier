@@ -25,9 +25,14 @@ type
 
   McpManager* = ref object
     servers*: Table[string, McpServerEntry]
+    configs*: seq[McpServerConfig]
+    failures*: Table[string, string]  ## server name -> why it did not start
+
+var activeMcp*: McpManager  ## set at boot so the `mcp_servers` built-in can report status
 
 proc newMcpManager*(): McpManager =
-  McpManager(servers: initTable[string, McpServerEntry]())
+  McpManager(servers: initTable[string, McpServerEntry](),
+             failures: initTable[string, string]())
 
 # ── config parsing ────────────────────────────────────────────────────
 
@@ -76,6 +81,7 @@ proc startServer*(m: McpManager, cfg: McpServerConfig): Future[bool] {.async.} =
   ## Returns true on success; logs the failure reason otherwise.
   let cmd = cfg.command
   if cmd.len == 0:
+    m.failures[cfg.name] = "no command configured"
     stderr.writeLine("cerisier: MCP server '" & cfg.name & "' has no command")
     return false
 
@@ -85,6 +91,7 @@ proc startServer*(m: McpManager, cfg: McpServerConfig): Future[bool] {.async.} =
   let initResp = await client.mcpInitialize("cerisier")
   if initResp.hasKey("error"):
     let msg = initResp["error"]["message"].getStr("initialize failed")
+    m.failures[cfg.name] = "initialize failed: " & msg
     stderr.writeLine("cerisier: MCP '" & cfg.name & "' initialize failed: " & msg)
     client.mcpShutdown()
     return false
@@ -93,6 +100,7 @@ proc startServer*(m: McpManager, cfg: McpServerConfig): Future[bool] {.async.} =
   try:
     tools = await client.mcpListTools()
   except CatchableError as e:
+    m.failures[cfg.name] = "tools/list failed: " & e.msg
     stderr.writeLine("cerisier: MCP '" & cfg.name & "' tools/list failed: " & e.msg)
     client.mcpShutdown()
     return false
@@ -103,6 +111,7 @@ proc startServer*(m: McpManager, cfg: McpServerConfig): Future[bool] {.async.} =
 
 proc startAll*(m: McpManager, configs: seq[McpServerConfig]): Future[void] {.async.} =
   ## Start every enabled server. Failures are logged, not fatal.
+  m.configs = configs
   for cfg in configs:
     if not cfg.enabled:
       continue
@@ -111,6 +120,7 @@ proc startAll*(m: McpManager, configs: seq[McpServerConfig]): Future[void] {.asy
     try:
       discard await m.startServer(cfg)
     except CatchableError as e:
+      m.failures[cfg.name] = "failed to start: " & e.msg
       stderr.writeLine("cerisier: MCP '" & cfg.name & "' failed to start: " & e.msg)
 
 proc stopAll*(m: McpManager) =
@@ -126,6 +136,28 @@ proc stopAll*(m: McpManager) =
 proc mcpToolName*(serverName, toolName: string): string =
   ## Canonical Cerisier tool name for an MCP tool.
   TOOL_PREFIX & serverName & "_" & toolName
+
+proc statusJson*(m: McpManager): JsonNode =
+  ## Per-server status for the `mcp_servers` built-in.
+  result = newJArray()
+  if m.isNil:
+    return
+  for cfg in m.configs:
+    var node = %*{"server": cfg.name, "command": cfg.command & " " & cfg.args.join(" ")}
+    if not cfg.enabled:
+      node["status"] = %"disabled"
+    elif cfg.name in m.servers:
+      node["status"] = %"ready"
+      var tools = newJArray()
+      for td in m.servers[cfg.name].tools:
+        tools.add(%*{"tool": mcpToolName(cfg.name, td.name), "description": td.description})
+      node["tools"] = tools
+    elif cfg.name in m.failures:
+      node["status"] = %"failed"
+      node["error"] = %m.failures[cfg.name]
+    else:
+      node["status"] = %"starting"
+    result.add(node)
 
 proc registerIntoRegistry*(m: McpManager, reg: ToolRegistry) =
   ## In-memory only: no .tool.json is written for MCP tools.

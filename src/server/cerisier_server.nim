@@ -34,6 +34,7 @@ when isMainModule:
 
   ## Not awaited: a slow MCP server must not delay boot; its tools appear once it is ready.
   let mcpM = newMcpManager()
+  activeMcp = mcpM
   asyncCheck startMcp(mcpM, loadMcpConfig(cfg.mcpServersFile), toolRegistry)
 
   let toolExecutor = newToolExecutor(db, toolRegistry, mcpM)
